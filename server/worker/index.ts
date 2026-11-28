@@ -11,7 +11,7 @@ import { syncKev } from '../src/lib/feeds';
 import { syncSigma } from '../src/lib/sigma';
 import { pollPull } from '../src/lib/pullssh';
 import { fetchExternal, lookupCve } from '../src/lib/cvelookup';
-import { dropOldPartitions, ensurePartition } from '../src/lib/logs';
+import { dropOldPartitions, ensurePartition, pruneLogSeen } from '../src/lib/logs';
 import { matchHost } from '../src/lib/match';
 import { enrichLicenses } from '../src/lib/licenses';
 import { analyzeWebDay, renderBreakdown, WEB_CLASS_LABEL, RECON_RE } from '../src/lib/webanalyze';
@@ -386,6 +386,7 @@ async function logRetention() {
   const dropped = await dropOldPartitions(policy.logRetentionDays);
   if (dropped.length) log(`dropped raw log partitions: ${dropped.join(', ')}`);
   await q("DELETE FROM log_hits WHERE ts < now() - ($1 || ' days')::interval", [String(Math.max(policy.logRetentionDays, 90))]);
+  await pruneLogSeen();
   await ensurePartition(new Date(Date.now() + 86400_000).toISOString().slice(0, 10));
 }
 

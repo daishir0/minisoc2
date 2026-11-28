@@ -1,5 +1,6 @@
 // Log ingestion: store raw lines in daily partitions, keep permanent daily aggregates,
 // run the detection rules and raise alerts.
+import { createHash } from 'node:crypto';
 import { raiseAlert } from './alerts';
 import { q, q1, tx } from './db';
 import type { HostRow } from './ingest';
@@ -48,9 +49,50 @@ export async function rawIngestPaused(): Promise<boolean> {
   return (await getSetting<{ paused: boolean }>('raw_ingest', { paused: false })).paused;
 }
 
+// Content hash of a log line (ts + source + message) — stable across re-sends of the same line.
+function lineHash(e: { t?: string; s: string; m: string }): string {
+  return createHash('md5').update(`${e.t ?? ''}\u0000${e.s}\u0000${e.m}`).digest('hex');
+}
+
+// Idempotency gate: record each line's hash in log_seen and return only the lines NOT seen before, so a
+// re-sent batch never double-counts. Deduped within the batch first, then against the recent window in the
+// DB (ON CONFLICT DO NOTHING RETURNING = the rows that were actually new). Fail-open: on any error the
+// original entries are returned (never silently drop real logs because the gate had a problem).
+type LEntry = { t?: string; s: string; m: string };
+async function dropAlreadySeen(hostId: string, entries: LEntry[]): Promise<LEntry[]> {
+  if (!entries.length) return entries;
+  try {
+    const byHash = new Map<string, LEntry>();
+    for (const e of entries) byHash.set(lineHash(e), e); // intra-batch dedup (last wins)
+    const hashes = [...byHash.keys()];
+    const fresh = new Set<string>();
+    for (let i = 0; i < hashes.length; i += 5000) {
+      const ch = hashes.slice(i, i + 5000);
+      const rows = await q<{ h: string }>(
+        `INSERT INTO ingest_dedup(host_id, hash) SELECT $1, decode(x.h, 'hex') FROM unnest($2::text[]) AS x(h)
+         ON CONFLICT (host_id, hash) DO NOTHING RETURNING encode(hash, 'hex') AS h`,
+        [hostId, ch],
+      );
+      for (const r of rows) fresh.add(r.h);
+    }
+    return [...byHash.entries()].filter(([h]) => fresh.has(h)).map(([, e]) => e);
+  } catch {
+    return entries; // fail-open
+  }
+}
+
+// Housekeeping: the dedup window only needs to cover an agent's retry/backlog span (a few days).
+export async function pruneLogSeen(days = 3): Promise<void> {
+  await q(`DELETE FROM ingest_dedup WHERE seen_at < now() - ($1 || ' days')::interval`, [String(days)]);
+}
+
 export async function ingestLogs(host: HostRow, batch: LogBatch): Promise<{ lines: number; storedRaw: boolean; hits: number }> {
   const now = new Date();
-  const entries = batch.entries.filter((e) => e && typeof e.m === 'string' && typeof e.s === 'string');
+  let entries = batch.entries.filter((e) => e && typeof e.m === 'string' && typeof e.s === 'string');
+  // Idempotent ingestion: drop lines already seen recently (same ts+source+message). An agent whose cursor
+  // could not be committed (e.g. an upload hit the server mid-restart) re-sends overlapping windows; without
+  // this gate those re-sends double-count into log_daily/rules/web and fire false "N倍" spike alerts.
+  entries = await dropAlreadySeen(host.id, entries);
   const paused = await rawIngestPaused();
   // The first 30 minutes of a host's logs only build the "seen" baseline (an upload is split into
   // several batches, and the initial backlog contains every normal login).
