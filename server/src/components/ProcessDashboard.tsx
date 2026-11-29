@@ -1,0 +1,141 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+// Per-host process dashboard: suspicious alerts, memory (stacked RSS by top process) and CPU time series,
+// a searchable ps inventory, and per-PID CPU/RSS trends — all from /api/processes (host_proc snapshots).
+interface Pid { pid: number; name: string; cpu: number[]; rss: number[] }
+interface Data {
+  scans: string[];
+  summary: { procs: number; users: number; maxCpu: number; maxRssMb: number } | null;
+  ps: { usr: string; pid: number; cpu: number; rssMb: number; stat: string; exe: string | null; deleted: boolean; cmd: string }[];
+  memStack: { name: string; rss: number[] }[];
+  cpuTotal: number[];
+  pids: Pid[];
+  suspicious: { severity: string; title: string; detail: string }[];
+}
+const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
+
+function area(scans: string[], series: number[][], colors: string[], H = 150, unit = 'M') {
+  if (!scans.length) return null;
+  const W = 320, pad = { l: 40, r: 6, t: 8, b: 16 };
+  const stack = scans.map((_, i) => series.reduce((a, s) => a + (s[i] || 0), 0));
+  const ymax = Math.max(1, Math.ceil(Math.max(...stack, 1) / 500) * 500);
+  const X = (i: number) => pad.l + (W - pad.l - pad.r) * i / Math.max(1, scans.length - 1);
+  const Y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - Math.min(v, ymax) / ymax);
+  const polys: string[] = []; let cum = scans.map(() => 0);
+  series.forEach((s, si) => {
+    const top = cum.map((c, i) => c + (s[i] || 0));
+    const up = top.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
+    const dn = cum.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).reverse();
+    polys.push(`<polygon points="${up.concat(dn).join(' ')}" fill="${colors[si % colors.length]}" opacity="0.85"/>`);
+    cum = top;
+  });
+  const grid = [0, 1, 2].map((i) => { const y = pad.t + (H - pad.t - pad.b) * i / 2; const val = ymax * (1 - i / 2); return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--line)" opacity="0.5"/><text x="${pad.l - 3}" y="${y + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${val >= 1000 ? (val / 1024).toFixed(1) + 'G' : val + unit}</text>`; }).join('');
+  const xl = [0, scans.length - 1].map((i) => `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? 'start' : 'end'}" font-size="9" fill="var(--muted)">${scans[i]}</text>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px;display:block">${grid}${polys.join('')}${xl}</svg>`;
+}
+function line(scans: string[], vals: number[], color: string, H = 110, unit = '') {
+  if (!scans.length) return null;
+  const W = 320, pad = { l: 34, r: 6, t: 8, b: 16 };
+  const ymax = Math.max(1, Math.ceil(Math.max(...vals, 1) / 10) * 10);
+  const X = (i: number) => pad.l + (W - pad.l - pad.r) * i / Math.max(1, scans.length - 1);
+  const Y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - Math.min(v, ymax) / ymax);
+  const pts = vals.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
+  const grid = [0, 1, 2].map((i) => { const y = pad.t + (H - pad.t - pad.b) * i / 2; return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--line)" opacity="0.5"/><text x="${pad.l - 3}" y="${y + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${Math.round(ymax * (1 - i / 2))}${unit}</text>`; }).join('');
+  const xl = [0, scans.length - 1].map((i) => `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? 'start' : 'end'}" font-size="9" fill="var(--muted)">${scans[i]}</text>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px;display:block">${grid}<polygon points="${pts.join(' ')} ${X(scans.length - 1)},${H - pad.b} ${X(0)},${H - pad.b}" fill="${color}" opacity="0.12"/><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke"/>${xl}</svg>`;
+}
+const SEVC: Record<string, string> = { critical: 'bg-red-600 text-white', high: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200', medium: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200', low: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
+
+export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string; kind: string }[] }) {
+  const [host, setHost] = useState(hosts[0]?.id ?? '');
+  const [d, setD] = useState<Data | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState(0);
+
+  useEffect(() => {
+    if (!host) return;
+    setLoading(true); setSel(0);
+    fetch(`/api/processes?host=${host}`).then((r) => r.json()).then((j) => setD(j)).catch(() => setD(null)).finally(() => setLoading(false));
+  }, [host]);
+
+  const ps = (d?.ps ?? []).filter((p) => { const s = q.trim().toLowerCase(); return !s || p.cmd.toLowerCase().includes(s) || p.usr.toLowerCase().includes(s); });
+  const sv = (html: string | null) => <div dangerouslySetInnerHTML={{ __html: html ?? '' }} />;
+  const pid = d?.pids?.[sel];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={host} onChange={(e) => setHost(e.target.value)} className="input w-auto text-sm">
+          {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}（{h.kind}）</option>)}
+        </select>
+        <span className="text-xs text-muted">{loading ? '読み込み中…' : d?.scans?.length ? `直近 ${d.scans.length} スキャン` : ''}</span>
+      </div>
+
+      {d?.summary && (
+        <div className="flex flex-wrap gap-2 text-sm">
+          <span className="rounded border border-line bg-panel px-3 py-1">プロセス <b>{d.summary.procs}</b></span>
+          <span className="rounded border border-line bg-panel px-3 py-1">ユーザー <b>{d.summary.users}</b></span>
+          <span className="rounded border border-line bg-panel px-3 py-1">最大CPU <b>{d.summary.maxCpu}%</b></span>
+          <span className="rounded border border-line bg-panel px-3 py-1">最大RSS <b>{d.summary.maxRssMb}M</b></span>
+        </div>
+      )}
+
+      {d && (d.suspicious.length === 0
+        ? <p className="rounded-md border border-green-600 bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-950/40 dark:text-green-200">🟢 要確認プロセスなし</p>
+        : <div className="space-y-1">{d.suspicious.map((a, i) => (
+            <div key={i} className="flex items-start gap-2 rounded-md border border-line bg-panel p-2 text-sm">
+              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${SEVC[a.severity] ?? ''}`}>{a.severity}</span>
+              <span className="min-w-0 break-all">{a.title}</span>
+            </div>))}</div>)}
+
+      {d?.scans?.length ? (
+        <>
+          <div className="rounded-lg border border-line p-3">
+            <div className="mb-1 text-sm font-semibold">メモリ（RSS 積み上げ・プロセス別）</div>
+            {sv(area(d.scans, d.memStack.map((s) => s.rss), COLORS))}
+            <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
+              {d.memStack.map((s, i) => <span key={i} className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[i % COLORS.length] }} />{s.name}</span>)}
+            </div>
+          </div>
+          <div className="rounded-lg border border-line p-3">
+            <div className="mb-1 text-sm font-semibold">CPU（%cpu 合計）</div>
+            {sv(line(d.scans, d.cpuTotal, 'var(--accent)', 110, '%'))}
+          </div>
+
+          <div className="rounded-lg border border-line p-3">
+            <div className="mb-2 text-sm font-semibold">同一PIDの時系列</div>
+            <div className="mb-2 flex flex-wrap gap-1">
+              {d.pids.map((p, i) => <button key={p.pid} type="button" onClick={() => setSel(i)} className={`rounded-full border px-2.5 py-1 text-xs font-mono ${i === sel ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{p.name} {p.pid}</button>)}
+            </div>
+            {pid && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div><div className="mb-1 text-xs text-muted">rss_kb（MB）</div>{sv(line(d.scans, pid.rss, '#7c5cd6', 110, 'M'))}</div>
+                <div><div className="mb-1 text-xs text-muted">%cpu</div>{sv(line(d.scans, pid.cpu, '#d33a3a', 110, '%'))}</div>
+              </div>
+            )}
+          </div>
+        </>
+      ) : null}
+
+      <div className="rounded-lg border border-line p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-sm font-semibold">ps インベントリ（最新）</span>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="プロセス名 / ユーザー" className="input ml-auto w-48 text-xs" />
+        </div>
+        <div className="max-h-96 overflow-auto rounded border border-line">
+          <table className="tbl font-mono text-xs"><thead><tr><th>USER</th><th>PID</th><th>%CPU</th><th>RSS</th><th>STAT</th><th>COMMAND</th></tr></thead>
+            <tbody>{ps.map((p) => (
+              <tr key={p.pid}>
+                <td>{p.usr}</td><td>{p.pid}</td><td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{p.cpu}</td><td>{p.rssMb}M</td><td>{p.stat}</td>
+                <td className="max-w-[320px] truncate" title={p.cmd}>{p.deleted ? '⚠(deleted) ' : ''}{p.cmd}</td>
+              </tr>))}
+            </tbody></table>
+        </div>
+        <p className="mt-1 text-xs text-muted">{ps.length} / {d?.ps?.length ?? 0} 表示</p>
+      </div>
+    </div>
+  );
+}

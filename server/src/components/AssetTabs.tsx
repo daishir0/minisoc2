@@ -7,6 +7,7 @@ export function AssetTabs() {
     <SubTabs tabs={[
       { href: '/hosts', label: 'ホスト' },
       { href: '/sbom', label: 'SBOM' },
+      { href: '/processes', label: 'プロセス' },
     ]} />
   );
 }
