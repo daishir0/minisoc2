@@ -10,7 +10,7 @@ import { q, q1 } from './db';
 import { decrypt } from './secrets';
 import { ingestReport, type HostRow } from './ingest';
 import { ingestLogs } from './logs';
-import type { LogEntry, Pkg, Report } from './payload';
+import type { LogEntry, Pkg, ProcInfo, Report } from './payload';
 
 export interface PullTarget {
   host_id: string;
@@ -91,6 +91,9 @@ if command -v rpm >/dev/null 2>&1; then rpm -qa --qf '%{NAME}\\t%{VERSION}-%{REL
 elif command -v dpkg-query >/dev/null 2>&1; then dpkg-query -W -f='\${Package}\\t\${Version}\\n' 2>/dev/null;
 elif command -v apk >/dev/null 2>&1; then apk info -v 2>/dev/null; fi
 echo '@@PORTS@@'; (ss -tlnH 2>/dev/null || netstat -an 2>/dev/null | grep -i listen) | head -n 200
+# Headered form works on both Linux (procps) and FreeBSD 11+ (sakura); the header line is dropped at parse
+# time (non-numeric PID). FreeBSD's "-o key=" suppression is unreliable, so keep the header and skip it.
+echo '@@PROC@@'; ps -axww -o pid,ppid,user,pcpu,rss,vsz,stat,etime,args 2>/dev/null | head -n 2000
 echo '@@HASH@@'
 for f in "$HOME/.ssh/authorized_keys" "$HOME/.ssh/known_hosts" "$HOME/.ssh/config"; do [ -f "$f" ] && printf '%s %s\\n' "$(_shaf "$f")" "$f"; done
 cr=$(crontab -l 2>/dev/null | _shas); [ -n "$cr" ] && printf '%s crontab\\n' "$cr"
@@ -146,7 +149,7 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000): Promise<
 // Only the top-level section headers terminate a section. The LOCKS/LOGS payloads contain their own
 // @@LOCK …@@ / @@ENDLOCK@@ (and @@LOG …@@ / @@ENDLOG@@) markers, which must NOT be treated as the
 // next section, or the section would be cut off at its first block.
-const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|HASH|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
+const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|HASH|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
 function section(out: string, name: string): string {
   const start = out.indexOf(`@@${name}@@`);
   if (start < 0) return '';
@@ -207,6 +210,25 @@ function parseBlocks(logsSection: string, marker: 'LOCK' | 'LOG'): { path: strin
   let m: RegExpExecArray | null;
   while ((m = re.exec(logsSection))) {
     out.push({ path: m[1], size: Number(m[2]), data: Buffer.from(m[3].replace(/\s/g, ''), 'base64') });
+  }
+  return out;
+}
+
+// Parse the @@PROC@@ ps output (8 single-token fields then the full command). Pull hosts are unprivileged
+// over SSH, so exe/deleted are not available (no /proc readlink) — cmd-based detection still applies.
+export function parseProc(text: string): ProcInfo[] {
+  const out: ProcInfo[] = [];
+  for (const line of text.split('\n')) {
+    const t = line.trim().split(/\s+/);
+    if (t.length < 9) continue;
+    const pid = Number(t[0]) || 0;
+    if (!pid) continue;
+    out.push({
+      pid, ppid: Number(t[1]) || 0, user: t[2].slice(0, 32),
+      cpu: Number(t[3]) || 0, rss: Number(t[4]) || 0, vsz: Number(t[5]) || 0,
+      stat: t[6].slice(0, 8), etime: t[7], cmd: t.slice(8).join(' ').slice(0, 1024),
+    });
+    if (out.length >= 4000) break;
   }
   return out;
 }
@@ -287,6 +309,7 @@ export async function pollPull(hostId: string): Promise<{ ok: boolean; packages?
     osFixed: null,
     services: [],
     state: { ports: parsePorts(section(out, 'PORTS')), users: [], fileHashes },
+    processes: parseProc(section(out, 'PROC')),
     files,
     filesTruncated: aideTruncated,
     errors: [],
