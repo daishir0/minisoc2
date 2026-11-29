@@ -1,0 +1,89 @@
+// Suspicious-process detection over the host_proc snapshots. Point-in-time heuristics (run from /tmp,
+// deleted exe, reverse shell, miner) on the latest snapshot, plus time-series anomalies (CPU pegged,
+// memory leak) across recent snapshots. Thresholds are set from the measured baseline (normal CPU ≤~25%,
+// RSS ≤~1GB). Raises kind:'proc' alerts, deduped per host+pid+rule+day. Read-only w.r.t. the hosts.
+import { q } from './db';
+import { raiseAlert } from './alerts';
+
+const RECON_PATH = /^\/(tmp|dev\/shm|var\/tmp)\//;
+const REVERSE_SHELL = /\/dev\/tcp\/|\bbash\s+-i\b|\bsh\s+-i\b|\bnc\b[^|]*\s-e\b|0>&1|python[0-9.]*\s+-c\b[^\n]*socket/i;
+const MINER = /xmrig|minerd|cpuminer|cgminer|\bminero|stratum\+tcp|--donate-level|cryptonight|nicehash/i;
+
+interface Proc { host_id: string; name: string; pid: number; usr: string; cpu: number; rss_kb: number; exe: string | null; deleted: boolean; cmd: string }
+
+type Sev = 'critical' | 'high' | 'medium' | 'low';
+function classify(p: Proc): { rule: string; label: string; sev: Sev } | null {
+  if (REVERSE_SHELL.test(p.cmd)) return { rule: 'reverse-shell', label: 'リバースシェルの疑い', sev: 'critical' };
+  if (MINER.test(p.cmd) || MINER.test(p.exe ?? '')) return { rule: 'miner', label: '暗号通貨マイナーの疑い', sev: 'critical' };
+  if (RECON_PATH.test(p.exe ?? '') || RECON_PATH.test(p.cmd.split(' ')[0] ?? '')) return { rule: 'exec-from-tmp', label: '一時ディレクトリから実行', sev: 'high' };
+  // Deleted exe is often just a binary updated without a restart (benign), so keep it medium / non-immediate.
+  if (p.deleted) return { rule: 'deleted-exe', label: '削除済みバイナリが稼働中', sev: 'medium' };
+  return null;
+}
+
+export async function scanProcesses(): Promise<number> {
+  let n = 0;
+  const today = new Date().toISOString().slice(0, 10);
+  // Latest snapshot per host.
+  const latest = await q<Proc>(
+    `WITH l AS (SELECT host_id, max(scanned_at) m FROM host_proc GROUP BY host_id)
+     SELECT hp.host_id, h.name, hp.pid, hp.usr, hp.cpu, hp.rss_kb, hp.exe, hp.deleted, hp.cmd
+     FROM host_proc hp JOIN l ON l.host_id=hp.host_id AND hp.scanned_at=l.m JOIN hosts h ON h.id=hp.host_id
+     WHERE NOT h.disabled`);
+  for (const p of latest) {
+    const c = classify(p);
+    if (!c) continue;
+    await raiseAlert({
+      kind: 'proc', severity: c.sev, hostId: p.host_id,
+      title: `[${p.name}] ${c.label}：${p.cmd.split(' ')[0].slice(0, 60)}（pid ${p.pid}）`,
+      detail: `ユーザー ${p.usr}｜pid ${p.pid}｜exe ${p.exe ?? '(不明)'}\ncmd: ${p.cmd.slice(0, 300)}`,
+      dedupeKey: `proc:${p.host_id}:${p.pid}:${c.rule}:${today}`,
+    });
+    n++;
+  }
+  // CPU pegged: a pid at >=90% CPU in each of its last 2 snapshots (miner-like). Sustained, not a spike.
+  const pegged = await q<{ host_id: string; name: string; pid: number; cmd: string; usr: string; cnt: string; mn: number }>(
+    `WITH recent AS (
+       SELECT host_id, scanned_at FROM (
+         SELECT DISTINCT host_id, scanned_at, rank() OVER (PARTITION BY host_id ORDER BY scanned_at DESC) r FROM host_proc) t WHERE r <= 2)
+     SELECT hp.host_id, h.name, hp.pid, max(hp.cmd) cmd, max(hp.usr) usr, count(*) cnt, min(hp.cpu) mn
+     FROM host_proc hp JOIN recent rc ON rc.host_id=hp.host_id AND rc.scanned_at=hp.scanned_at JOIN hosts h ON h.id=hp.host_id
+     WHERE NOT h.disabled GROUP BY hp.host_id, h.name, hp.pid HAVING count(*) >= 2 AND min(hp.cpu) >= 90`);
+  for (const p of pegged) {
+    await raiseAlert({
+      kind: 'proc', severity: 'medium', hostId: p.host_id,
+      title: `[${p.name}] CPU張り付き（${Math.round(p.mn)}%以上が継続）：${p.cmd.split(' ')[0].slice(0, 50)}（pid ${p.pid}）`,
+      detail: `ユーザー ${p.usr}｜pid ${p.pid}｜直近2スキャンとも CPU ≥90%。マイナー等の疑い。\ncmd: ${p.cmd.slice(0, 300)}`,
+      dedupeKey: `proc:${p.host_id}:${p.pid}:cpu-pegged:${today}`,
+    });
+    n++;
+  }
+  // Memory leak: a pid's RSS strictly rising across its last >=4 snapshots, at least doubled, and now >=256MB.
+  const leaks = await q<{ host_id: string; name: string; pid: number; cmd: string; usr: string; lo: string; hi: string }>(
+    `WITH recent AS (
+       SELECT host_id, scanned_at FROM (
+         SELECT DISTINCT host_id, scanned_at, rank() OVER (PARTITION BY host_id ORDER BY scanned_at DESC) r FROM host_proc) t WHERE r <= 5),
+     p AS (
+       SELECT hp.host_id, hp.pid, hp.rss_kb,
+         count(*) OVER w AS c,
+         rss_kb - lag(rss_kb) OVER (PARTITION BY hp.host_id,hp.pid ORDER BY hp.scanned_at) AS d,
+         max(hp.cmd) OVER w AS cmd, max(hp.usr) OVER w AS usr
+       FROM host_proc hp JOIN recent rc ON rc.host_id=hp.host_id AND rc.scanned_at=hp.scanned_at
+       WINDOW w AS (PARTITION BY hp.host_id,hp.pid))
+     SELECT p.host_id, h.name, p.pid, max(p.cmd) cmd, max(p.usr) usr, min(p.rss_kb) lo, max(p.rss_kb) hi
+     FROM p JOIN hosts h ON h.id=p.host_id
+     WHERE NOT h.disabled AND p.c >= 4
+     GROUP BY p.host_id, h.name, p.pid
+     HAVING bool_and(p.d IS NULL OR p.d > 0) AND max(p.rss_kb) >= 2 * min(p.rss_kb) AND max(p.rss_kb) >= 262144`);
+  for (const p of leaks) {
+    const loMb = Math.round(Number(p.lo) / 1024), hiMb = Math.round(Number(p.hi) / 1024);
+    await raiseAlert({
+      kind: 'proc', severity: 'low', hostId: p.host_id,
+      title: `[${p.name}] メモリ右肩上がり（${loMb}→${hiMb}MB）：${p.cmd.split(' ')[0].slice(0, 50)}（pid ${p.pid}）`,
+      detail: `ユーザー ${p.usr}｜pid ${p.pid}｜直近スキャンで RSS が単調増加（${loMb}MB→${hiMb}MB）。リーク/異常の疑い。\ncmd: ${p.cmd.slice(0, 300)}`,
+      dedupeKey: `proc:${p.host_id}:${p.pid}:mem-leak:${today}`,
+    });
+    n++;
+  }
+  return n;
+}

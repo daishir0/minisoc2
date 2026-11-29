@@ -15,6 +15,7 @@ import { dropOldPartitions, ensurePartition, pruneLogSeen } from '../src/lib/log
 import { matchHost } from '../src/lib/match';
 import { enrichLicenses } from '../src/lib/licenses';
 import { analyzeWebDay, renderBreakdown, WEB_CLASS_LABEL, RECON_RE } from '../src/lib/webanalyze';
+import { scanProcesses } from '../src/lib/procscan';
 import { recordEvent } from '../src/lib/events';
 import { sendDigest } from '../src/lib/digest';
 import { NVD_DELAY_MS, nvdStep } from '../src/lib/nvd';
@@ -640,6 +641,7 @@ async function tick(n: number) {
     ['diskGuard', diskGuard, 10],
     ['logSpikes', logSpikes, 30],
     ['webDaily', webDaily, 30],
+    ['procScan', async () => { const n = await scanProcesses(); if (n) log(`procScan: ${n} alerts`); }, 5],
     ['digest', digest, 5],
   ];
   for (const [name, fn, every] of steps) {

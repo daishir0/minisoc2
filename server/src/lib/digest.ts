@@ -31,7 +31,7 @@ export async function buildDigest(since: Date): Promise<{ subject: string; body:
   // 監視 = open intrusion / health signals in the window, per host (+ instance-wide ones with no host).
   const ops = await q<{ host_id: string | null; n: string }>(
     `SELECT a.host_id, count(*) AS n FROM alerts a
-     WHERE a.status='open' AND a.kind IN ('state','log','stale','feed','disk','agent') AND a.created_at >= $1
+     WHERE a.status='open' AND a.kind IN ('state','log','stale','feed','disk','agent','proc') AND a.created_at >= $1
      GROUP BY a.host_id`, [since]);
   const opsBy = new Map(ops.map((o) => [o.host_id, Number(o.n)]));
   const globalOps = opsBy.get(null) ?? 0;

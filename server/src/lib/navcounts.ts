@@ -6,7 +6,7 @@ import { sevInSql } from './severity';
 // (vuln/kev) are only e-mail triggers — the standing vulnerability list is `findings` (the 脆弱性 tab,
 // counted from finding status), so they are excluded here to avoid double-counting and the stale pile-up
 // of alert rows whose findings were long resolved.
-export const IMPORTANT_ALERT = "kind NOT IN ('vuln','kev') AND (severity='critical' OR kind IN ('watch','stale','feed','disk'))";
+export const IMPORTANT_ALERT = "kind NOT IN ('vuln','kev') AND (severity='critical' OR kind IN ('watch','stale','feed','disk','proc'))";
 
 // Counts shown as navigation badges, gathered in one query so the layout and the sub-tab strip can both
 // show "how much needs attention" before the user drills in. All generic (no host-specifics).
