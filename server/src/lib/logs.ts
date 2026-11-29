@@ -188,7 +188,7 @@ async function ingestWeb(hostId: string, entries: { s: string; m: string }[]): P
     const r = [...web.values()];
     await q(
       `INSERT INTO web_daily(host_id, day, vhost, req, c3xx, c4xx, c5xx, c401, c403, c404, bytes)
-       SELECT $1, d, v, rq, e, f, g, i, j, k, b FROM unnest($2::date[], $3::text[], $4::bigint[], $5::bigint[], $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[], $11::bigint[], $12::bigint[]) AS x(d, v, rq, e, f, g, i, j, k, b)
+       SELECT $1, d, v, rq, e, f, g, i, j, k, b FROM unnest($2::date[], $3::text[], $4::bigint[], $5::bigint[], $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[], $11::bigint[]) AS x(d, v, rq, e, f, g, i, j, k, b)
        ON CONFLICT (host_id, day, vhost) DO UPDATE SET req=web_daily.req+EXCLUDED.req, c3xx=web_daily.c3xx+EXCLUDED.c3xx, c4xx=web_daily.c4xx+EXCLUDED.c4xx, c5xx=web_daily.c5xx+EXCLUDED.c5xx, c401=web_daily.c401+EXCLUDED.c401, c403=web_daily.c403+EXCLUDED.c403, c404=web_daily.c404+EXCLUDED.c404, bytes=web_daily.bytes+EXCLUDED.bytes`,
       [hostId, r.map((x) => x.day), r.map((x) => x.vhost), r.map((x) => x.req), r.map((x) => x.c3), r.map((x) => x.c4), r.map((x) => x.c5), r.map((x) => x.c401), r.map((x) => x.c403), r.map((x) => x.c404), r.map((x) => x.bytes)],
     );

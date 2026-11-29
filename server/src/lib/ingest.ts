@@ -258,6 +258,24 @@ export async function ingestReport(host: HostRow, r: Report): Promise<{ packages
       'INSERT INTO reports(host_id, agent_version, duration_ms, package_count, advisory_count, errors, update_info) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [host.id, r.agentVersion, Math.round(r.durationMs), pkgs.size, r.osAdvisories?.length ?? null, JSON.stringify(r.errors.slice(0, 50)), JSON.stringify(r.update ?? null)],
     );
+    // Process snapshot: one row per running process at this scan, kept as a short time series.
+    if (Array.isArray(r.processes) && r.processes.length) {
+      const scannedAt = Number.isNaN(Date.parse(r.startedAt)) ? new Date() : new Date(r.startedAt);
+      const ps = r.processes.slice(0, 5000);
+      for (let i = 0; i < ps.length; i += 2000) {
+        const ch = ps.slice(i, i + 2000);
+        await c.query(
+          `INSERT INTO host_proc(host_id, scanned_at, pid, ppid, usr, cpu, rss_kb, vsz_kb, stat, etime, exe, deleted, cmd)
+           SELECT $1, $2, * FROM unnest($3::int[], $4::int[], $5::text[], $6::real[], $7::bigint[], $8::bigint[], $9::text[], $10::text[], $11::text[], $12::bool[], $13::text[])
+           ON CONFLICT (host_id, scanned_at, pid) DO NOTHING`,
+          [host.id, scannedAt,
+            ch.map((p) => p.pid), ch.map((p) => p.ppid), ch.map((p) => (p.user ?? '').slice(0, 32)),
+            ch.map((p) => p.cpu ?? 0), ch.map((p) => Math.round(p.rss ?? 0)), ch.map((p) => Math.round(p.vsz ?? 0)),
+            ch.map((p) => (p.stat ?? '').slice(0, 8)), ch.map((p) => (p.etime ?? '').slice(0, 24)),
+            ch.map((p) => p.exe ?? null), ch.map((p) => !!p.deleted), ch.map((p) => (p.cmd ?? '').slice(0, 1024))],
+        );
+      }
+    }
   });
 
   // Every data push is logged to the activity timeline (quiet: important=false so it never reaches the

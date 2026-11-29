@@ -386,6 +386,7 @@ async function logRetention() {
   const dropped = await dropOldPartitions(policy.logRetentionDays);
   if (dropped.length) log(`dropped raw log partitions: ${dropped.join(', ')}`);
   await q("DELETE FROM log_hits WHERE ts < now() - ($1 || ' days')::interval", [String(Math.max(policy.logRetentionDays, 90))]);
+  await q("DELETE FROM host_proc WHERE scanned_at < now() - interval '14 days'");
   await pruneLogSeen();
   await ensurePartition(new Date(Date.now() + 86400_000).toISOString().slice(0, 10));
 }

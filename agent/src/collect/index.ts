@@ -6,6 +6,7 @@ import { DEFAULT_PYTHON_ENVS, collectDeps, expandEnvs } from './deps.js';
 import { linuxServices } from './services.js';
 import { dnfAdvisories, dnfFixed, linuxPackages, linuxPorts, linuxUsers, linuxWatchedFiles, osRelease } from './linux.js';
 import { fileIntegrity } from './integrity.js';
+import { collectProcesses } from './process.js';
 import { DEFAULT_AIDE_PATHS } from '../config.js';
 
 function hostInfo(): HostInfo {
@@ -47,6 +48,7 @@ export async function collect(cfg: AgentConfig, agentVersion: string): Promise<R
   const deps = await step('deps', () => collectDeps(cfg.scanPaths, cfg.skipDirs, errors, cfg.pythonEnvs), { packages: [], projectDirs: [] });
   const osFixed = await step('osFixed', () => dnfFixed(errors, cfg.useSudo), null);
   const services = await step('services', () => linuxServices(errors), []);
+  const processes = await step('processes', () => collectProcesses(errors), []);
   const integrity = cfg.aide
     // On failure, report files:null (= "not collected this run"), NOT an empty list. An empty list with
     // truncated:false would make the server treat every baseline file as "removed" (mass false alerts +
@@ -68,6 +70,7 @@ export async function collect(cfg: AgentConfig, agentVersion: string): Promise<R
     osFixed,
     services,
     state,
+    processes,
     files: cfg.aide ? integrity.files : null,
     filesTruncated: integrity.truncated,
     errors,

@@ -68,6 +68,21 @@ export interface CollectError {
   message: string;
 }
 
+// One running process at snapshot time (point-in-time ps). cpu=%CPU, rss/vsz in KB, etime=elapsed.
+export interface ProcInfo {
+  pid: number;
+  ppid: number;
+  user: string;
+  cpu: number;
+  rss: number;
+  vsz?: number;
+  stat: string;
+  etime: string;
+  exe?: string;       // resolved /proc/<pid>/exe (Linux); omitted when unreadable
+  deleted?: boolean;  // exe backing file was deleted while still running
+  cmd: string;        // full cmdline (truncated)
+}
+
 export interface Report {
   schema: 1;
   agentVersion: string;
@@ -82,6 +97,7 @@ export interface Report {
   osFixed?: OsAdvisory[] | null; // security advisories already applied (evidence for "not affected")
   services?: ServiceInfo[]; // running services (links applications to runtimes and OS packages)
   state: HostState;
+  processes?: ProcInfo[]; // point-in-time process snapshot (ps)
   files?: FileHash[] | null; // AIDE-style file-integrity scan (null = not collected this run)
   filesTruncated?: boolean; // the scan hit its budget and is incomplete
   errors: CollectError[];
