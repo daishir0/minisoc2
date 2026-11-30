@@ -15,6 +15,7 @@ interface Data {
   suspicious: { severity: string; title: string; detail: string }[];
 }
 const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
+type PsKey = 'usr' | 'pid' | 'cpu' | 'rssMb' | 'stat' | 'cmd';
 
 function area(scans: string[], series: number[][], colors: string[], W = 320, H = 150, unit = 'M') {
   if (!scans.length) return null;
@@ -71,6 +72,8 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
   const [loading, setLoading] = useState(false);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
+  const [sortK, setSortK] = useState<PsKey | ''>('');
+  const [sortDir, setSortDir] = useState<1 | -1>(-1);
 
   useEffect(() => {
     if (!host) return;
@@ -78,7 +81,21 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
     fetch(`/api/processes?host=${host}`).then((r) => r.json()).then((j) => setD(j)).catch(() => setD(null)).finally(() => setLoading(false));
   }, [host]);
 
-  const ps = (d?.ps ?? []).filter((p) => { const s = q.trim().toLowerCase(); return !s || p.cmd.toLowerCase().includes(s) || p.usr.toLowerCase().includes(s); });
+  const filtered = (d?.ps ?? []).filter((p) => { const s = q.trim().toLowerCase(); return !s || p.cmd.toLowerCase().includes(s) || p.usr.toLowerCase().includes(s); });
+  const ps = sortK ? [...filtered].sort((a, b) => {
+    const num = sortK === 'pid' || sortK === 'cpu' || sortK === 'rssMb';
+    const c = num ? (a[sortK] as number) - (b[sortK] as number) : String(a[sortK]).localeCompare(String(b[sortK]));
+    return c * sortDir;
+  }) : filtered;
+  const onSort = (k: PsKey) => {
+    if (sortK === k) setSortDir((dr) => (dr * -1) as 1 | -1);
+    else { setSortK(k); setSortDir(k === 'usr' || k === 'stat' || k === 'cmd' ? 1 : -1); }
+  };
+  const Th = ({ k, label, className = '' }: { k: PsKey; label: string; className?: string }) => (
+    <th onClick={() => onSort(k)} className={`cursor-pointer select-none hover:text-fg ${className}`} title="クリックで並び替え">
+      {label}{sortK === k ? <span className="ml-0.5">{sortDir === 1 ? '▲' : '▼'}</span> : <span className="ml-0.5 opacity-30">↕</span>}
+    </th>
+  );
   const pid = d?.pids?.[sel];
 
   return (
@@ -142,7 +159,7 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="プロセス名 / ユーザー" className="input ml-auto w-48 text-xs" />
         </div>
         <div className="max-h-96 overflow-auto rounded border border-line">
-          <table className="tbl font-mono text-xs"><thead><tr><th>USER</th><th>PID</th><th>%CPU</th><th>RSS</th><th>STAT</th><th>COMMAND</th></tr></thead>
+          <table className="tbl font-mono text-xs"><thead><tr><Th k="usr" label="USER" /><Th k="pid" label="PID" /><Th k="cpu" label="%CPU" /><Th k="rssMb" label="RSS" /><Th k="stat" label="STAT" /><Th k="cmd" label="COMMAND" /></tr></thead>
             <tbody>{ps.map((p) => (
               <tr key={p.pid}>
                 <td>{p.usr}</td><td>{p.pid}</td><td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{p.cpu}</td><td>{p.rssMb}M</td><td>{p.stat}</td>
