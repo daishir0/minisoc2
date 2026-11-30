@@ -3,6 +3,7 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   serverExternalPackages: ['pg', 'nodemailer', 'bcryptjs'],
   poweredByHeader: false,
+  experimental: { agentUpgrade: 'security' },
   turbopack: {
     root: __dirname,
     rules: {
