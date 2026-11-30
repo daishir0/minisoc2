@@ -17,53 +17,115 @@ interface Data {
 const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
 type PsKey = 'usr' | 'pid' | 'cpu' | 'rssMb' | 'stat' | 'cmd';
 
-function area(scans: string[], series: number[][], colors: string[], W = 320, H = 150, unit = 'M') {
-  if (!scans.length) return null;
-  const pad = { l: 40, r: 6, t: 8, b: 16 };
-  const stack = scans.map((_, i) => series.reduce((a, s) => a + (s[i] || 0), 0));
-  const ymax = Math.max(1, Math.ceil(Math.max(...stack, 1) / 500) * 500);
-  const X = (i: number) => pad.l + (W - pad.l - pad.r) * i / Math.max(1, scans.length - 1);
-  const Y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - Math.min(v, ymax) / ymax);
-  const polys: string[] = []; let cum = scans.map(() => 0);
-  series.forEach((s, si) => {
-    const top = cum.map((c, i) => c + (s[i] || 0));
-    const up = top.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
-    const dn = cum.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).reverse();
-    polys.push(`<polygon points="${up.concat(dn).join(' ')}" fill="${colors[si % colors.length]}" opacity="0.85"/>`);
-    cum = top;
-  });
-  const grid = [0, 1, 2].map((i) => { const y = pad.t + (H - pad.t - pad.b) * i / 2; const val = ymax * (1 - i / 2); return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--line)" opacity="0.5"/><text x="${pad.l - 3}" y="${y + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${val >= 1000 ? (val / 1024).toFixed(1) + 'G' : val + unit}</text>`; }).join('');
-  const xl = [0, scans.length - 1].map((i) => `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? 'start' : 'end'}" font-size="9" fill="var(--muted)">${scans[i]}</text>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px;display:block">${grid}${polys.join('')}${xl}</svg>`;
-}
-function line(scans: string[], vals: number[], color: string, W = 320, H = 110, unit = '') {
-  if (!scans.length) return null;
-  const pad = { l: 34, r: 6, t: 8, b: 16 };
-  const ymax = Math.max(1, Math.ceil(Math.max(...vals, 1) / 10) * 10);
-  const X = (i: number) => pad.l + (W - pad.l - pad.r) * i / Math.max(1, scans.length - 1);
-  const Y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - Math.min(v, ymax) / ymax);
-  const pts = vals.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
-  const grid = [0, 1, 2].map((i) => { const y = pad.t + (H - pad.t - pad.b) * i / 2; return `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="var(--line)" opacity="0.5"/><text x="${pad.l - 3}" y="${y + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${Math.round(ymax * (1 - i / 2))}${unit}</text>`; }).join('');
-  const xl = [0, scans.length - 1].map((i) => `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? 'start' : 'end'}" font-size="9" fill="var(--muted)">${scans[i]}</text>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px;display:block">${grid}<polygon points="${pts.join(' ')} ${X(scans.length - 1)},${H - pad.b} ${X(0)},${H - pad.b}" fill="${color}" opacity="0.12"/><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke"/>${xl}</svg>`;
-}
 const SEVC: Record<string, string> = { critical: 'bg-red-600 text-white', high: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200', medium: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200', low: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
 
-// Renders an SVG whose viewBox width matches the container's pixel width, so preserveAspectRatio="none"
-// scales 1:1 horizontally and the axis text is never stretched. Re-renders on resize.
-function ChartBox({ render }: { render: (w: number) => string | null }) {
+interface ChartSeries { name?: string; color: string; vals: number[] }
+
+// Interactive SVG chart (stacked area for memory, single line otherwise) rendered in React so it can show
+// a crosshair + tooltip on hover/touch. The viewBox width tracks the container's pixel width so, with
+// preserveAspectRatio="none", horizontal scaling is 1:1 and the axis text is never stretched.
+function Chart({ scans, series, mode, h, unit, pl }: {
+  scans: string[]; series: ChartSeries[]; mode: 'area' | 'line'; h: number; unit: string; pl: number;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(320);
+  const [hi, setHi] = useState<number | null>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setW(Math.max(160, Math.round(el.clientWidth)));
-    measure();
-    const ro = new ResizeObserver(measure);
+    const m = () => setW(Math.max(160, Math.round(el.clientWidth)));
+    m();
+    const ro = new ResizeObserver(m);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  return <div ref={ref} dangerouslySetInnerHTML={{ __html: render(w) ?? '' }} />;
+
+  const n = scans.length;
+  const pad = { l: pl, r: 6, t: 8, b: 16 };
+  const stackTot = scans.map((_, i) => series.reduce((a, s) => a + (s.vals[i] || 0), 0));
+  const rawMax = Math.max(1, ...(mode === 'area' ? stackTot : (series[0]?.vals ?? [0])));
+  const step = mode === 'area' ? 500 : 10;
+  const ymax = Math.max(step, Math.ceil(rawMax / step) * step);
+  const plotW = Math.max(1, w - pad.l - pad.r);
+  const X = (i: number) => pad.l + plotW * i / Math.max(1, n - 1);
+  const Y = (v: number) => pad.t + (h - pad.t - pad.b) * (1 - Math.min(v, ymax) / ymax);
+  const fmtY = (v: number) => (unit === 'M' ? (v >= 1000 ? (v / 1024).toFixed(1) + 'G' : v + 'M') : Math.round(v) + unit);
+  const fmtV = (v: number) => (unit === 'M' ? (v >= 1024 ? (v / 1024).toFixed(1) + 'G' : Math.round(v) + 'M') : (Math.round(v * 10) / 10) + unit);
+
+  if (!n) return <div ref={ref} style={{ height: h }} />;
+
+  // Stacked-area polygons (memory) with per-series cumulative tops captured for the hover dots.
+  const tops: number[][] = [];
+  let cum = scans.map(() => 0);
+  const polys = series.map((s) => {
+    const top = cum.map((c, i) => c + (s.vals[i] || 0));
+    const up = top.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
+    const dn = cum.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).reverse();
+    const pts = up.concat(dn).join(' ');
+    cum = top; tops.push(top);
+    return { pts, color: s.color };
+  });
+  const linePts = (series[0]?.vals ?? []).map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+
+  const onMove = (clientX: number) => {
+    const el = ref.current; if (!el) return;
+    const r = el.getBoundingClientRect();
+    const i = Math.round((clientX - r.left - pad.l) / plotW * (n - 1));
+    setHi(Math.max(0, Math.min(n - 1, i)));
+  };
+
+  // Tooltip rows: each series' value at the hovered scan (+ total for stacked area).
+  const rows = hi == null ? [] : series.map((s) => ({ name: s.name, color: s.color, v: s.vals[hi] || 0 }));
+  const flip = hi != null && X(hi) > w * 0.58;
+
+  return (
+    <div ref={ref} className="relative"
+      onMouseMove={(e) => onMove(e.clientX)} onMouseLeave={() => setHi(null)}
+      onTouchStart={(e) => onMove(e.touches[0].clientX)} onTouchMove={(e) => onMove(e.touches[0].clientX)} onTouchEnd={() => setHi(null)}>
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" width="100%" height={h} style={{ display: 'block' }}>
+        {[0, 1, 2].map((g) => {
+          const y = pad.t + (h - pad.t - pad.b) * g / 2;
+          return (
+            <g key={g}>
+              <line x1={pad.l} y1={y} x2={w - pad.r} y2={y} stroke="var(--line)" opacity={0.5} />
+              <text x={pad.l - 3} y={y + 3} textAnchor="end" fontSize={9} fill="var(--muted)">{fmtY(ymax * (1 - g / 2))}</text>
+            </g>
+          );
+        })}
+        {mode === 'area'
+          ? polys.map((p, i) => <polygon key={i} points={p.pts} fill={p.color} opacity={0.85} />)
+          : (<>
+              <polygon points={`${linePts} ${X(n - 1)},${h - pad.b} ${X(0)},${h - pad.b}`} fill={series[0]?.color} opacity={0.12} />
+              <polyline points={linePts} fill="none" stroke={series[0]?.color} strokeWidth={1.8} vectorEffect="non-scaling-stroke" />
+            </>)}
+        {[0, n - 1].map((i) => (
+          <text key={i} x={X(i)} y={h - 4} textAnchor={i === 0 ? 'start' : 'end'} fontSize={9} fill="var(--muted)">{scans[i]}</text>
+        ))}
+        {hi != null && (
+          <g>
+            <line x1={X(hi)} y1={pad.t} x2={X(hi)} y2={h - pad.b} stroke="var(--muted)" strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.6} />
+            {mode === 'area'
+              ? tops.map((t, i) => <circle key={i} cx={X(hi)} cy={Y(t[hi])} r={2.5} fill={series[i].color} />)
+              : <circle cx={X(hi)} cy={Y(series[0].vals[hi] || 0)} r={3} fill={series[0]?.color} />}
+          </g>
+        )}
+      </svg>
+      {hi != null && (
+        <div className="pointer-events-none absolute z-10 rounded border border-line bg-panel px-2 py-1 text-[11px] shadow-md"
+          style={{ top: pad.t, left: flip ? undefined : Math.min(X(hi) + 8, w - 8), right: flip ? Math.max(w - X(hi) + 8, 8) : undefined }}>
+          <div className="mb-0.5 font-mono text-muted">{scans[hi]}</div>
+          {rows.map((r, i) => (
+            <div key={i} className="flex items-center gap-1 whitespace-nowrap">
+              {r.name != null && <span className="inline-block h-2 w-2 rounded-sm" style={{ background: r.color }} />}
+              {r.name != null && <span className="max-w-[140px] truncate">{r.name}</span>}
+              <span className="ml-auto pl-2 font-mono font-semibold">{fmtV(r.v)}</span>
+            </div>
+          ))}
+          {mode === 'area' && <div className="mt-0.5 flex gap-1 border-t border-line pt-0.5 font-mono"><span>合計</span><span className="ml-auto pl-2 font-semibold">{fmtV(stackTot[hi])}</span></div>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string; kind: string }[] }) {
@@ -128,14 +190,14 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
         <>
           <div className="rounded-lg border border-line p-3">
             <div className="mb-1 text-sm font-semibold">メモリ（RSS 積み上げ・プロセス別）</div>
-            <ChartBox render={(w) => area(d.scans, d.memStack.map((s) => s.rss), COLORS, w)} />
+            <Chart scans={d.scans} mode="area" h={150} unit="M" pl={40} series={d.memStack.map((s, i) => ({ name: s.name, color: COLORS[i % COLORS.length], vals: s.rss }))} />
             <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
               {d.memStack.map((s, i) => <span key={i} className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[i % COLORS.length] }} />{s.name}</span>)}
             </div>
           </div>
           <div className="rounded-lg border border-line p-3">
             <div className="mb-1 text-sm font-semibold">CPU（%cpu 合計）</div>
-            <ChartBox render={(w) => line(d.scans, d.cpuTotal, 'var(--accent)', w, 110, '%')} />
+            <Chart scans={d.scans} mode="line" h={110} unit="%" pl={34} series={[{ color: 'var(--accent)', vals: d.cpuTotal }]} />
           </div>
 
           <div className="rounded-lg border border-line p-3">
@@ -145,8 +207,8 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
             </div>
             {pid && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <div><div className="mb-1 text-xs text-muted">rss_kb（MB）</div><ChartBox render={(w) => line(d.scans, pid.rss, '#7c5cd6', w, 110, 'M')} /></div>
-                <div><div className="mb-1 text-xs text-muted">%cpu</div><ChartBox render={(w) => line(d.scans, pid.cpu, '#d33a3a', w, 110, '%')} /></div>
+                <div><div className="mb-1 text-xs text-muted">rss_kb（MB）</div><Chart scans={d.scans} mode="line" h={110} unit="M" pl={34} series={[{ color: '#7c5cd6', vals: pid.rss }]} /></div>
+                <div><div className="mb-1 text-xs text-muted">%cpu</div><Chart scans={d.scans} mode="line" h={110} unit="%" pl={34} series={[{ color: '#d33a3a', vals: pid.cpu }]} /></div>
               </div>
             )}
           </div>
