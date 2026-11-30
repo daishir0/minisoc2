@@ -279,6 +279,16 @@ export async function ingestReport(host: HostRow, r: Report): Promise<{ packages
     // Process snapshot: one row per running process at this scan, kept as a short time series.
     if (Array.isArray(r.processes) && r.processes.length) {
       const scannedAt = Number.isNaN(Date.parse(r.startedAt)) ? new Date() : new Date(r.startedAt);
+      // System memory/swap/cores at the same instant (for the dashboard ceilings + swap view).
+      if (r.sys && r.sys.memTotalKb > 0) {
+        const mb = (kb: number) => Math.round((kb || 0) / 1024);
+        await c.query(
+          `INSERT INTO host_sys(host_id, scanned_at, mem_total_mb, mem_used_mb, swap_total_mb, swap_used_mb, ncpu)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (host_id, scanned_at) DO NOTHING`,
+          [host.id, scannedAt, mb(r.sys.memTotalKb), mb(Math.max(0, r.sys.memTotalKb - r.sys.memAvailableKb)),
+            mb(r.sys.swapTotalKb), mb(Math.max(0, r.sys.swapTotalKb - r.sys.swapFreeKb)), Math.max(0, Math.round(r.sys.ncpu || 0))],
+        );
+      }
       const ps = r.processes.slice(0, 5000);
       for (let i = 0; i < ps.length; i += 2000) {
         const ch = ps.slice(i, i + 2000);

@@ -92,6 +92,15 @@ export interface TlsInfo {
 }
 export interface CryptoInfo { ssh: SshKeyInfo[]; tls: TlsInfo[] }
 
+// System memory/swap (KB) + CPU core count at scan time; powers the dashboard's MAX lines and swap view.
+export interface SysInfo {
+  memTotalKb: number;
+  memAvailableKb: number;
+  swapTotalKb: number;
+  swapFreeKb: number;
+  ncpu: number;
+}
+
 export interface Report {
   schema: 1;
   agentVersion: string;
@@ -107,6 +116,7 @@ export interface Report {
   services?: ServiceInfo[]; // running services (links applications to runtimes and OS packages)
   state: HostState;
   processes?: ProcInfo[]; // point-in-time process snapshot (ps)
+  sys?: SysInfo; // system memory/swap/CPU-core snapshot
   crypto?: CryptoInfo; // SSH host keys + TLS endpoints/certs (collected ~daily)
   files?: FileHash[] | null; // AIDE-style file-integrity scan (null = not collected this run)
   filesTruncated?: boolean;

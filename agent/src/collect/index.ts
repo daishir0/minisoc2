@@ -6,7 +6,7 @@ import { DEFAULT_PYTHON_ENVS, collectDeps, expandEnvs } from './deps.js';
 import { linuxServices } from './services.js';
 import { dnfAdvisories, dnfFixed, linuxPackages, linuxPorts, linuxUsers, linuxWatchedFiles, osRelease } from './linux.js';
 import { fileIntegrity } from './integrity.js';
-import { collectProcesses } from './process.js';
+import { collectProcesses, collectSys } from './process.js';
 import { collectCrypto, cryptoDue } from './crypto.js';
 import { DEFAULT_AIDE_PATHS } from '../config.js';
 
@@ -50,6 +50,7 @@ export async function collect(cfg: AgentConfig, agentVersion: string): Promise<R
   const osFixed = await step('osFixed', () => dnfFixed(errors, cfg.useSudo), null);
   const services = await step('services', () => linuxServices(errors), []);
   const processes = await step('processes', () => collectProcesses(errors), []);
+  const sys = await step('sys', () => collectSys(errors), undefined as unknown as undefined);
   const crypto = cryptoDue() ? await step('crypto', () => collectCrypto(cfg), undefined as unknown as undefined) : undefined;
   const integrity = cfg.aide
     // On failure, report files:null (= "not collected this run"), NOT an empty list. An empty list with
@@ -73,6 +74,7 @@ export async function collect(cfg: AgentConfig, agentVersion: string): Promise<R
     services,
     state,
     processes,
+    sys,
     crypto,
     files: cfg.aide ? integrity.files : null,
     filesTruncated: integrity.truncated,

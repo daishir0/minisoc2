@@ -11,11 +11,15 @@ interface Data {
   ps: { usr: string; pid: number; cpu: number; rssMb: number; stat: string; exe: string | null; deleted: boolean; cmd: string }[];
   memStack: { name: string; rss: number[] }[];
   cpuTotal: number[];
+  memUsed: number[];
+  swapUsed: number[];
+  sys: { memTotalMb: number; swapTotalMb: number; ncpu: number } | null;
   pids: Pid[];
   suspicious: { severity: string; title: string; detail: string }[];
 }
 const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
 type PsKey = 'usr' | 'pid' | 'cpu' | 'rssMb' | 'stat' | 'cmd';
+const fmtMB = (v: number) => (v >= 1024 ? (v / 1024).toFixed(1) + 'GB' : v + 'MB');
 
 const SEVC: Record<string, string> = { critical: 'bg-red-600 text-white', high: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200', medium: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200', low: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
 
@@ -24,8 +28,9 @@ interface ChartSeries { name?: string; color: string; vals: number[] }
 // Interactive SVG chart (stacked area for memory, single line otherwise) rendered in React so it can show
 // a crosshair + tooltip on hover/touch. The viewBox width tracks the container's pixel width so, with
 // preserveAspectRatio="none", horizontal scaling is 1:1 and the axis text is never stretched.
-function Chart({ scans, series, mode, h, unit, pl }: {
+function Chart({ scans, series, mode, h, unit, pl, maxLine }: {
   scans: string[]; series: ChartSeries[]; mode: 'area' | 'line'; h: number; unit: string; pl: number;
+  maxLine?: { value: number; label: string }; // red reference line (physical RAM total, cores×100%, …)
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(320);
@@ -43,7 +48,8 @@ function Chart({ scans, series, mode, h, unit, pl }: {
   const n = scans.length;
   const pad = { l: pl, r: 6, t: 8, b: 16 };
   const stackTot = scans.map((_, i) => series.reduce((a, s) => a + (s.vals[i] || 0), 0));
-  const rawMax = Math.max(1, ...(mode === 'area' ? stackTot : (series[0]?.vals ?? [0])));
+  const dataMax = Math.max(1, ...(mode === 'area' ? stackTot : (series[0]?.vals ?? [0])));
+  const rawMax = maxLine ? Math.max(dataMax, maxLine.value) : dataMax;
   const step = mode === 'area' ? 500 : 10;
   const ymax = Math.max(step, Math.ceil(rawMax / step) * step);
   const plotW = Math.max(1, w - pad.l - pad.r);
@@ -98,6 +104,12 @@ function Chart({ scans, series, mode, h, unit, pl }: {
               <polygon points={`${linePts} ${X(n - 1)},${h - pad.b} ${X(0)},${h - pad.b}`} fill={series[0]?.color} opacity={0.12} />
               <polyline points={linePts} fill="none" stroke={series[0]?.color} strokeWidth={1.8} vectorEffect="non-scaling-stroke" />
             </>)}
+        {maxLine && maxLine.value > 0 && (
+          <g>
+            <line x1={pad.l} y1={Y(maxLine.value)} x2={w - pad.r} y2={Y(maxLine.value)} stroke="#dc2626" strokeWidth={1.2} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+            <text x={w - pad.r} y={Y(maxLine.value) - 3} textAnchor="end" fontSize={9} fill="#dc2626">{maxLine.label}</text>
+          </g>
+        )}
         {[0, n - 1].map((i) => (
           <text key={i} x={X(i)} y={h - 4} textAnchor={i === 0 ? 'start' : 'end'} fontSize={9} fill="var(--muted)">{scans[i]}</text>
         ))}
@@ -175,6 +187,9 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
           <span className="rounded border border-line bg-panel px-3 py-1">ユーザー <b>{d.summary.users}</b></span>
           <span className="rounded border border-line bg-panel px-3 py-1">最大CPU <b>{d.summary.maxCpu}%</b></span>
           <span className="rounded border border-line bg-panel px-3 py-1">最大RSS <b>{d.summary.maxRssMb}M</b></span>
+          {d?.sys && <span className="rounded border border-line bg-panel px-3 py-1">物理RAM <b>{fmtMB(d.sys.memTotalMb)}</b></span>}
+          {d?.sys && d.sys.swapTotalMb > 0 && <span className="rounded border border-line bg-panel px-3 py-1">スワップ <b>{fmtMB(d.sys.swapTotalMb)}</b></span>}
+          {d?.sys && <span className="rounded border border-line bg-panel px-3 py-1">CPUコア <b>{d.sys.ncpu}</b></span>}
         </div>
       )}
 
@@ -189,15 +204,38 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
       {d?.scans?.length ? (
         <>
           <div className="rounded-lg border border-line p-3">
-            <div className="mb-1 text-sm font-semibold">メモリ（RSS 積み上げ・プロセス別）</div>
+            <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
+              <span className="text-sm font-semibold">メモリ使用（実使用 ＋ スワップ）</span>
+              {d.sys && <span className="text-[11px] text-muted">物理RAM {fmtMB(d.sys.memTotalMb)}{d.sys.swapTotalMb > 0 ? `・スワップ ${fmtMB(d.sys.swapTotalMb)}` : '・スワップなし'}</span>}
+            </div>
+            {d.sys ? (<>
+              <Chart scans={d.scans} mode="area" h={150} unit="M" pl={40}
+                series={[{ name: '実使用RAM', color: '#2557d6', vals: d.memUsed }, { name: 'スワップ使用', color: '#dc2626', vals: d.swapUsed }]}
+                maxLine={{ value: d.sys.memTotalMb, label: `物理RAM ${fmtMB(d.sys.memTotalMb)}` }} />
+              <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
+                <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#2557d6' }} />実使用RAM</span>
+                <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#dc2626' }} />スワップ使用</span>
+                <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4" style={{ background: '#dc2626' }} />物理RAM上限</span>
+              </div>
+            </>) : (
+              <p className="py-6 text-center text-xs text-muted">総メモリ・スワップ量はエージェント更新（0.1.17）後の次回収集から表示されます。下の「プロセス別RSS内訳」は現在も表示中です。</p>
+            )}
+          </div>
+          <div className="rounded-lg border border-line p-3">
+            <div className="mb-1 text-sm font-semibold">メモリ内訳（プロセス別 RSS 積み上げ）</div>
             <Chart scans={d.scans} mode="area" h={150} unit="M" pl={40} series={d.memStack.map((s, i) => ({ name: s.name, color: COLORS[i % COLORS.length], vals: s.rss }))} />
             <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
               {d.memStack.map((s, i) => <span key={i} className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[i % COLORS.length] }} />{s.name}</span>)}
             </div>
+            <p className="mt-1 text-[11px] text-muted">※ RSS合計は共有メモリを多重計上するため、上の実使用RAMより大きく出ることがあります（offender特定用）。</p>
           </div>
           <div className="rounded-lg border border-line p-3">
-            <div className="mb-1 text-sm font-semibold">CPU（%cpu 合計）</div>
-            <Chart scans={d.scans} mode="line" h={110} unit="%" pl={34} series={[{ color: 'var(--accent)', vals: d.cpuTotal }]} />
+            <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
+              <span className="text-sm font-semibold">CPU（%cpu 合計）</span>
+              {d.sys && <span className="text-[11px] text-muted">上限 {d.sys.ncpu}コア × 100% = {d.sys.ncpu * 100}%</span>}
+            </div>
+            <Chart scans={d.scans} mode="line" h={110} unit="%" pl={34} series={[{ color: 'var(--accent)', vals: d.cpuTotal }]}
+              maxLine={d.sys ? { value: d.sys.ncpu * 100, label: `上限 ${d.sys.ncpu}×100%` } : undefined} />
           </div>
 
           <div className="rounded-lg border border-line p-3">

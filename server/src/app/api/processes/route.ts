@@ -12,7 +12,7 @@ export async function GET(req: Request) {
     `SELECT DISTINCT to_char(scanned_at,'MM-DD HH24:MI') s, scanned_at FROM host_proc WHERE host_id=$1 ORDER BY scanned_at DESC LIMIT 12`, [host]);
   const times = await q<{ t: Date }>('SELECT DISTINCT scanned_at t FROM host_proc WHERE host_id=$1 ORDER BY scanned_at DESC LIMIT 12', [host]);
   const scanTs = times.map((r) => r.t).reverse();
-  if (!scanTs.length) return Response.json({ scans: [], ps: [], memStack: [], cpuTotal: [], pids: [], summary: null });
+  if (!scanTs.length) return Response.json({ scans: [], ps: [], memStack: [], cpuTotal: [], memUsed: [], swapUsed: [], sys: null, pids: [], summary: null });
   const labels = scanRows.map((r) => r.s).reverse();
   const latest = scanTs[scanTs.length - 1];
 
@@ -51,6 +51,18 @@ export async function GET(req: Request) {
     const i = idx.get(+r.scanned_at); if (i != null) cpuTotal[i] = Math.round(Number(r.c));
   }
 
+  // System resource series (RAM/swap used per scan) + latest capacities for the MAX lines. Present only
+  // for hosts whose agent reports sys metrics (agent ≥ 0.1.17); older/unsupported hosts return sys=null.
+  const memUsed = blank(); const swapUsed = blank();
+  const sysRows = await q<{ scanned_at: Date; mem_total_mb: number; mem_used_mb: number; swap_total_mb: number; swap_used_mb: number; ncpu: number }>(
+    'SELECT scanned_at, mem_total_mb, mem_used_mb, swap_total_mb, swap_used_mb, ncpu FROM host_sys WHERE host_id=$1 AND scanned_at=ANY($2::timestamptz[]) ORDER BY scanned_at', [host, scanTs]);
+  let sysCap: { memTotalMb: number; swapTotalMb: number; ncpu: number } | null = null;
+  for (const r of sysRows) {
+    const i = idx.get(+r.scanned_at); if (i == null) continue;
+    memUsed[i] = r.mem_used_mb; swapUsed[i] = r.swap_used_mb;
+    sysCap = { memTotalMb: r.mem_total_mb, swapTotalMb: r.swap_total_mb, ncpu: r.ncpu }; // last wins = latest
+  }
+
   const suspicious = await q<{ severity: string; title: string; detail: string }>(
     "SELECT severity, title, detail FROM alerts WHERE host_id=$1 AND kind='proc' AND status='open' ORDER BY created_at DESC LIMIT 20", [host]);
 
@@ -59,6 +71,7 @@ export async function GET(req: Request) {
     summary: summary ? { procs: Number(summary.procs), users: Number(summary.users), maxCpu: Number(summary.maxcpu), maxRssMb: Math.round(Number(summary.maxrss) / 1024) } : null,
     ps: ps.map((p) => ({ usr: p.usr, pid: p.pid, cpu: p.cpu, rssMb: Math.round(Number(p.rss_kb) / 1024), stat: p.stat, exe: p.exe, deleted: p.deleted, cmd: p.cmd })),
     memStack, cpuTotal,
+    memUsed, swapUsed, sys: sysCap,
     pids: Object.values(pidSeries),
     suspicious,
   });

@@ -93,6 +93,16 @@ export interface TlsInfo {
 }
 export interface CryptoInfo { ssh: SshKeyInfo[]; tls: TlsInfo[] }
 
+// System-level resource snapshot at scan time: memory/swap (KB) and CPU core count. Lets the dashboard
+// draw the real ceilings (physical RAM, cores×100%) and show actual used RAM + swap, not just RSS sums.
+export interface SysInfo {
+  memTotalKb: number;
+  memAvailableKb: number; // kernel's MemAvailable (free + reclaimable); used = total − available
+  swapTotalKb: number;
+  swapFreeKb: number;
+  ncpu: number;
+}
+
 export interface Report {
   schema: 1;
   agentVersion: string;
@@ -108,6 +118,7 @@ export interface Report {
   services?: ServiceInfo[]; // running services (links applications to runtimes and OS packages)
   state: HostState;
   processes?: ProcInfo[]; // point-in-time process snapshot (ps)
+  sys?: SysInfo; // system memory/swap/CPU-core snapshot (for the dashboard's MAX lines + swap view)
   crypto?: CryptoInfo; // SSH host keys + TLS endpoints/certs (collected ~daily)
   files?: FileHash[] | null; // AIDE-style file-integrity scan (null = not collected this run)
   filesTruncated?: boolean; // the scan hit its budget and is incomplete
