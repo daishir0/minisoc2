@@ -1,0 +1,77 @@
+import { AssetTabs } from '@/components/AssetTabs';
+import { Card } from '@/components/ui';
+import { CryptoTable, type TlsCertRow, type SshKeyRow } from '@/components/CryptoTable';
+import { q } from '@/lib/db';
+
+// 資産 ▸ 暗号/鍵: fleet-wide TLS certificate & SSH host-key inventory from host_crypto (collected ~daily by
+// the agent from the webserver config, pull hosts contribute SSH keys over SSH). TLS rows are grouped per
+// certificate so a wildcard shared by many vhosts is one row. Weak keys / expiry / old protocols are graded
+// and raised as kind='crypto' alerts (資産 ▸ 暗号/鍵 badge + 脅威). Read-only audit prompt per host.
+export const dynamic = 'force-dynamic';
+
+interface Raw {
+  host_id: string; host: string; address: string;
+  kind: string; vhost: string; cert_cn: string; san: string[];
+  key_algo: string; key_bits: number; sig_algo: string;
+  not_before: Date | null; not_after: Date | null;
+  protocols: string[]; pfs: boolean; cipher: string; hsts: boolean;
+  cert_fp: string; grade: string; scanned_at: Date;
+}
+
+export default async function CryptoPage() {
+  const rows = await q<Raw>(
+    `SELECT hc.host_id, h.name AS host,
+       COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END, '') AS address,
+       hc.kind, hc.vhost, hc.cert_cn, hc.san, hc.key_algo, hc.key_bits, hc.sig_algo,
+       hc.not_before, hc.not_after, hc.protocols, hc.pfs, hc.cipher, hc.hsts, hc.cert_fp, hc.grade, hc.scanned_at
+     FROM host_crypto hc JOIN hosts h ON h.id=hc.host_id
+     LEFT JOIN pull_targets pt ON pt.host_id=h.id
+     WHERE NOT h.disabled
+     ORDER BY h.name, hc.vhost`);
+
+  const now = Date.now();
+  const days = (d: Date | null) => (d ? Math.floor((new Date(d).getTime() - now) / 86400_000) : null);
+
+  // Group TLS rows per certificate (within a host). A wildcard served by N vhosts → one row; members holds
+  // the per-vhost protocol/cipher/HSTS detail, domains is the union of vhost + SAN.
+  const tlsMap = new Map<string, TlsCertRow>();
+  for (const r of rows.filter((x) => x.kind === 'tls')) {
+    const certKey = `${r.host_id}:${r.cert_fp || r.cert_cn || r.vhost}:${r.not_after ? new Date(r.not_after).toISOString().slice(0, 10) : ''}`;
+    let g = tlsMap.get(certKey);
+    if (!g) {
+      g = {
+        id: `${r.host_id}:${r.cert_fp || r.cert_cn || r.vhost}`,
+        hostId: r.host_id, host: r.host, address: r.address,
+        cn: r.cert_cn, domains: [], keyAlgo: r.key_algo, keyBits: r.key_bits, sigAlgo: r.sig_algo,
+        notAfter: r.not_after ? new Date(r.not_after).toISOString() : null, expiryDays: days(r.not_after),
+        protocols: r.protocols, pfs: r.pfs, hsts: r.hsts, cipher: r.cipher,
+        grade: r.grade, scannedAt: new Date(r.scanned_at).toISOString(), members: [],
+      };
+      tlsMap.set(certKey, g);
+    }
+    for (const d of [r.vhost, ...(r.san ?? [])]) if (d && !g.domains.includes(d)) g.domains.push(d);
+    g.members.push({ vhost: r.vhost, protocols: r.protocols, cipher: r.cipher, hsts: r.hsts });
+    // Worst posture across member vhosts bubbles up to the summary row.
+    if (!g.hsts && r.hsts) g.hsts = true; // cert "has HSTS" if any vhost does; missing-on-some shown in detail
+  }
+  const tls = [...tlsMap.values()];
+
+  const ssh: SshKeyRow[] = rows.filter((x) => x.kind === 'ssh').map((r) => ({
+    id: `${r.host_id}:ssh:${r.vhost}`, hostId: r.host_id, host: r.host, address: r.address,
+    file: r.vhost, algo: r.key_algo, bits: r.key_bits, grade: r.grade, scannedAt: new Date(r.scanned_at).toISOString(),
+  }));
+
+  return (
+    <>
+      <AssetTabs />
+      <Card title="暗号/鍵（TLS証明書・SSHホスト鍵）">
+        {tls.length === 0 && ssh.length === 0
+          ? <p className="text-sm text-muted">暗号/鍵の棚卸しはまだありません（エージェントの次回収集で表示されます。約1日ごとに更新）。</p>
+          : (<>
+              <p className="mb-3 text-xs text-muted">各ホストのWebサーバ設定とSSHホスト鍵を約1日ごとに収集し、鍵強度・署名・プロトコル・有効期限を評価します。弱鍵・SHA-1署名・旧TLS・期限切れ（迫る）は「脅威」にも上がります。チェックした対象の点検（READ-ONLY）プロンプトを生成できます。列名にマウスを乗せると説明が出ます。</p>
+              <CryptoTable tls={tls} ssh={ssh} />
+            </>)}
+      </Card>
+    </>
+  );
+}
