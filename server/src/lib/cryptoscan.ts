@@ -1,0 +1,66 @@
+// Crypto grading + weak-key / expiry detection over host_crypto. gradeTls/gradeSsh are shared with ingest
+// (stored per row for the UI); scanCrypto raises kind:'crypto' alerts daily. Cert-level findings (weak key,
+// DSA, SHA-1, expiry) are deduped per certificate (a wildcard shared by N vhosts = one alert, not N); the
+// old-protocol finding is per vhost (a config issue). RSA-2048 / missing HSTS are shown in the UI (🟡) only.
+import { q } from './db';
+import { raiseAlert } from './alerts';
+import type { TlsInfo } from './payload';
+
+// EC/Ed25519 key sizes are NOT comparable to RSA: ECDSA P-256 (256-bit) ≈ RSA-3072 and is strong. Only
+// RSA/DSA below 2048 is weak; "weak" here means genuinely dangerous (≤1024). DSA is matched exactly so it
+// never catches "ECDSA".
+const isRsaWeak = (algo: string, bits: number) => /^rsa$/i.test(algo) && bits > 0 && bits <= 1024;
+const isDsa = (algo: string) => algo.trim().toUpperCase() === 'DSA';
+const hasOldProto = (p: string[]) => p.some((x) => /^TLS1\.[01]$|TLSv1\.?[01]|SSLv/i.test(x));
+const isSha1 = (s: string) => /sha1|md5/i.test(s);
+
+export function gradeSsh(algo: string, bits: number): string {
+  return (isDsa(algo) || isRsaWeak(algo, bits)) ? 'F' : 'A';
+}
+export function gradeTls(t: TlsInfo): string {
+  const expired = t.notAfter ? Date.parse(t.notAfter) < Date.now() : false;
+  if (isRsaWeak(t.keyAlgo, t.keyBits) || isDsa(t.keyAlgo) || expired) return 'F';
+  if (hasOldProto(t.protocols) || isSha1(t.sigAlgo)) return 'C';
+  return 'A';
+}
+
+interface Row { host_id: string; name: string; kind: string; vhost: string; cert_cn: string; key_algo: string; key_bits: number; sig_algo: string; not_after: Date | null; protocols: string[]; cert_fp: string }
+
+export async function scanCrypto(): Promise<number> {
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = await q<Row>(
+    `SELECT hc.host_id, h.name, hc.kind, hc.vhost, hc.cert_cn, hc.key_algo, hc.key_bits, hc.sig_algo, hc.not_after, hc.protocols, hc.cert_fp
+     FROM host_crypto hc JOIN hosts h ON h.id=hc.host_id WHERE NOT h.disabled`);
+  let n = 0;
+  const fire = async (r: Row, key: string, rule: string, sev: 'critical' | 'high' | 'medium' | 'low', title: string, detail: string) => {
+    await raiseAlert({ kind: 'crypto', severity: sev, hostId: r.host_id, title: `[${r.name}] ${title}`, detail, dedupeKey: `crypto:${r.host_id}:${key}:${rule}:${today}` });
+    n++;
+  };
+  // --- SSH host keys (per key) ---
+  for (const r of rows.filter((x) => x.kind === 'ssh')) {
+    if (isDsa(r.key_algo)) await fire(r, `ssh:${r.vhost}`, 'dsa', 'critical', `非推奨アルゴリズム（DSA）：${r.vhost}`, `SSHホスト鍵 ${r.vhost}：DSA は非推奨。Ed25519/ECDSA へ。`);
+    else if (isRsaWeak(r.key_algo, r.key_bits)) await fire(r, `ssh:${r.vhost}`, 'weak-key', 'critical', `弱いSSH鍵（${r.key_algo} ${r.key_bits}bit）：${r.vhost}`, `SSHホスト鍵 ${r.vhost}：${r.key_algo} ${r.key_bits}bit は危険。鍵を再生成してください。`);
+  }
+  // --- TLS cert-level (dedupe by certificate; a wildcard shared by many vhosts = one alert) ---
+  const tls = rows.filter((x) => x.kind === 'tls');
+  const seenCert = new Set<string>();
+  for (const r of tls) {
+    const ckey = `cert:${r.cert_cn || r.cert_fp || r.vhost}:${r.not_after ? new Date(String(r.not_after)).toISOString().slice(0, 10) : ''}`;
+    if (!seenCert.has(ckey)) {
+      seenCert.add(ckey);
+      const label = `証明書 ${r.cert_cn || r.vhost}`;
+      if (isRsaWeak(r.key_algo, r.key_bits)) await fire(r, ckey, 'weak-key', 'critical', `弱い証明書鍵（${r.key_algo} ${r.key_bits}bit）：${r.cert_cn || r.vhost}`, `${label}：${r.key_algo} ${r.key_bits}bit は危険。再発行（ECDSA/RSA-3072+）を。`);
+      else if (isDsa(r.key_algo)) await fire(r, ckey, 'dsa', 'critical', `非推奨アルゴリズム（DSA）：${r.cert_cn || r.vhost}`, `${label}：DSA は非推奨。`);
+      if (isSha1(r.sig_algo)) await fire(r, ckey, 'sha1', 'high', `SHA-1署名証明書：${r.cert_cn || r.vhost}`, `${label}：署名 ${r.sig_algo}。再発行してください。`);
+      if (r.not_after) {
+        const days = Math.floor((Date.parse(String(r.not_after)) - Date.now()) / 86400_000);
+        if (days < 0) await fire(r, ckey, 'expired', 'critical', `証明書 期限切れ：${r.cert_cn || r.vhost}`, `${label}：${-days}日前に失効。至急更新を。`);
+        else if (days <= 7) await fire(r, ckey, 'expiry7', 'high', `証明書 期限${days}日：${r.cert_cn || r.vhost}`, `${label}：有効期限まで ${days}日。更新（LE自動更新の稼働）を確認してください。`);
+        else if (days <= 30) await fire(r, ckey, 'expiry30', 'medium', `証明書 期限${days}日：${r.cert_cn || r.vhost}`, `${label}：有効期限まで ${days}日。更新予定を確認してください。`);
+      }
+    }
+    // --- per-vhost config: old TLS protocol enabled ---
+    if (hasOldProto(r.protocols)) await fire(r, `vhost:${r.vhost}`, 'old-proto', 'high', `旧TLS有効：${r.vhost}`, `${r.vhost}：TLS1.0/1.1 が有効（POODLE/BEAST 余地）。SSLProtocol を TLS1.2+ に限定してください。`);
+  }
+  return n;
+}

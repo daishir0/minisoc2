@@ -83,6 +83,15 @@ export interface ProcInfo {
   cmd: string;
 }
 
+export interface SshKeyInfo { file: string; algo: string; bits: number }
+export interface TlsInfo {
+  vhost: string; certCn: string; san?: string[];
+  keyAlgo: string; keyBits: number; sigAlgo: string;
+  notBefore?: string; notAfter?: string;
+  protocols: string[]; pfs: boolean; cipher: string; hsts: boolean; certFp?: string;
+}
+export interface CryptoInfo { ssh: SshKeyInfo[]; tls: TlsInfo[] }
+
 export interface Report {
   schema: 1;
   agentVersion: string;
@@ -98,6 +107,7 @@ export interface Report {
   services?: ServiceInfo[]; // running services (links applications to runtimes and OS packages)
   state: HostState;
   processes?: ProcInfo[]; // point-in-time process snapshot (ps)
+  crypto?: CryptoInfo; // SSH host keys + TLS endpoints/certs (collected ~daily)
   files?: FileHash[] | null; // AIDE-style file-integrity scan (null = not collected this run)
   filesTruncated?: boolean;
   errors: CollectError[];

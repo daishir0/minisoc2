@@ -7,7 +7,7 @@ import { CVE_SELECT, CVE_JOIN, cveScore, cveSort, groupByCve, type CveRow } from
 const nul = (x: string) => x.replace(/\u0000/g, '|'); // Postgres text rejects NUL
 
 export interface NewAlert {
-  kind: 'vuln' | 'kev' | 'watch' | 'stale' | 'feed' | 'baseline' | 'agent' | 'state' | 'log' | 'disk' | 'proc';
+  kind: 'vuln' | 'kev' | 'watch' | 'stale' | 'feed' | 'baseline' | 'agent' | 'state' | 'log' | 'disk' | 'proc' | 'crypto';
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
   hostId?: string | null;
   title: string;
@@ -67,7 +67,7 @@ async function immediate(a: { kind: string; severity: string; dedupe_key: string
 interface PendingAlert { id: string; kind: string; severity: string; title: string; detail: string; created_at: Date; host_id: string | null; host_name: string | null; dedupe_key: string }
 type Mail = { subject: string; body: string };
 
-const URGENT_KINDS = new Set(['state', 'log', 'stale', 'feed', 'disk', 'agent', 'baseline', 'proc']);
+const URGENT_KINDS = new Set(['state', 'log', 'stale', 'feed', 'disk', 'agent', 'baseline', 'proc', 'crypto']);
 const stripHost = (t: string) => t.replace(/^\[[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim();
 const cveOf = (t: string) => (t.match(/CVE-\d{4}-\d+/) ?? ['CVE不明'])[0];
 
@@ -81,11 +81,12 @@ function urgentWording(host: string, kind: string): { reason: string; sentence: 
     case 'agent': return { reason: `${host} でエージェントの異常`, sentence: `${host} のエージェントに異常が発生しました。`, actsOnHost: true };
     case 'baseline': return { reason: `${host} の監視基準線を確立`, sentence: `${host} の監視基準線（ベースライン）を確立しました。`, actsOnHost: true };
     case 'proc': return { reason: `${host} で不審なプロセス`, sentence: `${host} で不審なプロセスを検出しました（リバースシェル/マイナー/一時ディレクトリ実行など）。`, actsOnHost: true };
+    case 'crypto': return { reason: `${host} で暗号/証明書の問題`, sentence: `${host} で暗号・TLS証明書の問題を検出しました（弱い鍵/旧TLS/期限など）。`, actsOnHost: true };
     case 'feed': return { reason: `脅威フィードの異常`, sentence: `脅威情報フィードの取得に問題が発生しました（検知の鮮度に影響する可能性）。`, actsOnHost: false };
     default: return { reason: `${host} で要確認の事象`, sentence: `${host} で要確認の事象が発生しました。`, actsOnHost: false };
   }
 }
-const KIND_LABEL: Record<string, string> = { state: 'ホスト状態の変化', log: 'ログ脅威', stale: '報告停止', disk: 'ディスク逼迫', agent: 'エージェント異常', baseline: '基準線', feed: '脅威フィード', proc: '不審なプロセス' };
+const KIND_LABEL: Record<string, string> = { state: 'ホスト状態の変化', log: 'ログ脅威', stale: '報告停止', disk: 'ディスク逼迫', agent: 'エージェント異常', baseline: '基準線', feed: '脅威フィード', proc: '不審なプロセス', crypto: '暗号/証明書' };
 
 export type VulnRow = CveRow & { host_id: string; host: string };
 

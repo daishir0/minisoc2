@@ -94,6 +94,7 @@ echo '@@PORTS@@'; (ss -tlnH 2>/dev/null || netstat -an 2>/dev/null | grep -i lis
 # Headered form works on both Linux (procps) and FreeBSD 11+ (sakura); the header line is dropped at parse
 # time (non-numeric PID). FreeBSD's "-o key=" suppression is unreliable, so keep the header and skip it.
 echo '@@PROC@@'; ps -axww -o pid,ppid,user,pcpu,rss,vsz,stat,etime,args 2>/dev/null | head -n 2000
+echo '@@SSHKEY@@'; for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && ssh-keygen -lf "$f" 2>/dev/null; done
 echo '@@HASH@@'
 for f in "$HOME/.ssh/authorized_keys" "$HOME/.ssh/known_hosts" "$HOME/.ssh/config"; do [ -f "$f" ] && printf '%s %s\\n' "$(_shaf "$f")" "$f"; done
 cr=$(crontab -l 2>/dev/null | _shas); [ -n "$cr" ] && printf '%s crontab\\n' "$cr"
@@ -149,7 +150,7 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000): Promise<
 // Only the top-level section headers terminate a section. The LOCKS/LOGS payloads contain their own
 // @@LOCK …@@ / @@ENDLOCK@@ (and @@LOG …@@ / @@ENDLOG@@) markers, which must NOT be treated as the
 // next section, or the section would be cut off at its first block.
-const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|HASH|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
+const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|SSHKEY|HASH|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
 function section(out: string, name: string): string {
   const start = out.indexOf(`@@${name}@@`);
   if (start < 0) return '';
@@ -233,6 +234,17 @@ export function parseProc(text: string): ProcInfo[] {
   return out;
 }
 
+// Parse `ssh-keygen -lf` lines: "<bits> SHA256:… <comment> (<ALGO>)". Shared hosting exposes the provider's
+// host keys; still worth inventorying. file is unknown from -lf output, so the algo labels the row.
+export function parseSshKeys(text: string): { file: string; algo: string; bits: number }[] {
+  const out: { file: string; algo: string; bits: number }[] = [];
+  for (const line of text.split('\n')) {
+    const m = line.match(/^(\d+)\s+\S+\s+.*\((\w+)\)\s*$/);
+    if (m) out.push({ file: `ssh_host_${m[2].toLowerCase()}_key`, algo: m[2], bits: Number(m[1]) });
+  }
+  return out;
+}
+
 export function parsePorts(text: string): { proto: 'tcp' | 'tcp6'; addr: string; port: number }[] {
   const out: { proto: 'tcp' | 'tcp6'; addr: string; port: number }[] = [];
   for (const line of text.split('\n')) {
@@ -310,6 +322,7 @@ export async function pollPull(hostId: string): Promise<{ ok: boolean; packages?
     services: [],
     state: { ports: parsePorts(section(out, 'PORTS')), users: [], fileHashes },
     processes: parseProc(section(out, 'PROC')),
+    crypto: { ssh: parseSshKeys(section(out, 'SSHKEY')), tls: [] },
     files,
     filesTruncated: aideTruncated,
     errors: [],

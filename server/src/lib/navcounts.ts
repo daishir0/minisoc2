@@ -6,7 +6,7 @@ import { sevInSql } from './severity';
 // (vuln/kev) are only e-mail triggers — the standing vulnerability list is `findings` (the 脆弱性 tab,
 // counted from finding status), so they are excluded here to avoid double-counting and the stale pile-up
 // of alert rows whose findings were long resolved.
-export const IMPORTANT_ALERT = "kind NOT IN ('vuln','kev') AND (severity='critical' OR kind IN ('watch','stale','feed','disk','proc'))";
+export const IMPORTANT_ALERT = "kind NOT IN ('vuln','kev') AND (severity='critical' OR kind IN ('watch','stale','feed','disk','proc','crypto'))";
 
 // Counts shown as navigation badges, gathered in one query so the layout and the sub-tab strip can both
 // show "how much needs attention" before the user drills in. All generic (no host-specifics).
@@ -16,20 +16,22 @@ export interface NavCounts {
   vuln: number;         // open KEV・緊急 findings (脆弱性 sub-tab)
   logThreat: number;    // log threats in the last 24h (ログ脅威 sub-tab)
   fileChange: number;   // un-acked CRITICAL file changes (identity/keys/sudoers) in the recent window (ファイル改ざん sub-tab)
+  cryptoIssues: number; // open crypto/TLS alerts (資産 ▸ 暗号/鍵 sub-tab badge)
 }
 
 export async function navCounts(): Promise<NavCounts> {
   const policy = await getPolicy();
-  const [r] = await q<{ d: string; s: string; v: string; l: string; f: string }>(
+  const [r] = await q<{ d: string; s: string; v: string; l: string; f: string; c: string }>(
     `SELECT
        (SELECT count(*) FROM alerts WHERE status='open' AND ${IMPORTANT_ALERT}) AS d,
        (SELECT count(*) FROM hosts WHERE stale_alerted AND NOT disabled) AS s,
        (SELECT count(*) FROM findings WHERE status='open' AND (kev OR severity IN (${sevInSql(policy.screenLevel)}))) AS v,
        (SELECT count(*) FROM alerts WHERE kind='log' AND status='open' AND created_at > now() - interval '24 hours') AS l,
-       (SELECT count(*) FROM host_file_day WHERE day > current_date - 30 AND sev='critical' AND acked_at IS NULL) AS f`,
+       (SELECT count(*) FROM host_file_day WHERE day > current_date - 30 AND sev='critical' AND acked_at IS NULL) AS f,
+       (SELECT count(*) FROM alerts WHERE kind='crypto' AND status='open') AS c`,
   );
   return {
     detectAlerts: Number(r?.d ?? 0), staleHosts: Number(r?.s ?? 0), vuln: Number(r?.v ?? 0),
-    logThreat: Number(r?.l ?? 0), fileChange: Number(r?.f ?? 0),
+    logThreat: Number(r?.l ?? 0), fileChange: Number(r?.f ?? 0), cryptoIssues: Number(r?.c ?? 0),
   };
 }

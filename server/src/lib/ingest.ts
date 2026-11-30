@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { raiseAlert } from './alerts';
+import { gradeTls, gradeSsh } from './cryptoscan';
 import { q, q1, tx } from './db';
 import type { HostState, Report } from './payload';
 import { randomToken, safeEqual, sha256hex } from './secrets';
@@ -258,6 +259,23 @@ export async function ingestReport(host: HostRow, r: Report): Promise<{ packages
       'INSERT INTO reports(host_id, agent_version, duration_ms, package_count, advisory_count, errors, update_info) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [host.id, r.agentVersion, Math.round(r.durationMs), pkgs.size, r.osAdvisories?.length ?? null, JSON.stringify(r.errors.slice(0, 50)), JSON.stringify(r.update ?? null)],
     );
+    // Crypto posture (SSH host keys + TLS certs), collected ~daily: replace the host's snapshot.
+    if (r.crypto && (r.crypto.ssh?.length || r.crypto.tls?.length)) {
+      await c.query('DELETE FROM host_crypto WHERE host_id=$1', [host.id]);
+      const now = new Date();
+      for (const k of (r.crypto.ssh ?? []).slice(0, 50)) {
+        await c.query(
+          `INSERT INTO host_crypto(host_id, kind, vhost, key_algo, key_bits, grade, scanned_at) VALUES ($1,'ssh',$2,$3,$4,$5,$6) ON CONFLICT (host_id,kind,vhost) DO NOTHING`,
+          [host.id, k.file.slice(0, 200), k.algo, k.bits, gradeSsh(k.algo, k.bits), now]);
+      }
+      for (const t of (r.crypto.tls ?? []).slice(0, 200)) {
+        await c.query(
+          `INSERT INTO host_crypto(host_id, kind, vhost, cert_cn, san, key_algo, key_bits, sig_algo, not_before, not_after, protocols, pfs, cipher, hsts, cert_fp, grade, scanned_at)
+           VALUES ($1,'tls',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (host_id,kind,vhost) DO NOTHING`,
+          [host.id, t.vhost.slice(0, 200), (t.certCn ?? '').slice(0, 200), (t.san ?? []).slice(0, 50), t.keyAlgo ?? '', t.keyBits ?? 0, (t.sigAlgo ?? '').slice(0, 60),
+            t.notBefore ?? null, t.notAfter ?? null, t.protocols ?? [], !!t.pfs, (t.cipher ?? '').slice(0, 80), !!t.hsts, (t.certFp ?? '').slice(0, 64), gradeTls(t), now]);
+      }
+    }
     // Process snapshot: one row per running process at this scan, kept as a short time series.
     if (Array.isArray(r.processes) && r.processes.length) {
       const scannedAt = Number.isNaN(Date.parse(r.startedAt)) ? new Date() : new Date(r.startedAt);
