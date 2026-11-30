@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 // Per-host process dashboard: suspicious alerts, memory (stacked RSS by top process) and CPU time series,
 // a searchable ps inventory, and per-PID CPU/RSS trends — all from /api/processes (host_proc snapshots).
@@ -16,9 +16,9 @@ interface Data {
 }
 const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
 
-function area(scans: string[], series: number[][], colors: string[], H = 150, unit = 'M') {
+function area(scans: string[], series: number[][], colors: string[], W = 320, H = 150, unit = 'M') {
   if (!scans.length) return null;
-  const W = 320, pad = { l: 40, r: 6, t: 8, b: 16 };
+  const pad = { l: 40, r: 6, t: 8, b: 16 };
   const stack = scans.map((_, i) => series.reduce((a, s) => a + (s[i] || 0), 0));
   const ymax = Math.max(1, Math.ceil(Math.max(...stack, 1) / 500) * 500);
   const X = (i: number) => pad.l + (W - pad.l - pad.r) * i / Math.max(1, scans.length - 1);
@@ -35,9 +35,9 @@ function area(scans: string[], series: number[][], colors: string[], H = 150, un
   const xl = [0, scans.length - 1].map((i) => `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? 'start' : 'end'}" font-size="9" fill="var(--muted)">${scans[i]}</text>`).join('');
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px;display:block">${grid}${polys.join('')}${xl}</svg>`;
 }
-function line(scans: string[], vals: number[], color: string, H = 110, unit = '') {
+function line(scans: string[], vals: number[], color: string, W = 320, H = 110, unit = '') {
   if (!scans.length) return null;
-  const W = 320, pad = { l: 34, r: 6, t: 8, b: 16 };
+  const pad = { l: 34, r: 6, t: 8, b: 16 };
   const ymax = Math.max(1, Math.ceil(Math.max(...vals, 1) / 10) * 10);
   const X = (i: number) => pad.l + (W - pad.l - pad.r) * i / Math.max(1, scans.length - 1);
   const Y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - Math.min(v, ymax) / ymax);
@@ -47,6 +47,23 @@ function line(scans: string[], vals: number[], color: string, H = 110, unit = ''
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px;display:block">${grid}<polygon points="${pts.join(' ')} ${X(scans.length - 1)},${H - pad.b} ${X(0)},${H - pad.b}" fill="${color}" opacity="0.12"/><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.8" vector-effect="non-scaling-stroke"/>${xl}</svg>`;
 }
 const SEVC: Record<string, string> = { critical: 'bg-red-600 text-white', high: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200', medium: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200', low: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
+
+// Renders an SVG whose viewBox width matches the container's pixel width, so preserveAspectRatio="none"
+// scales 1:1 horizontally and the axis text is never stretched. Re-renders on resize.
+function ChartBox({ render }: { render: (w: number) => string | null }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(320);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setW(Math.max(160, Math.round(el.clientWidth)));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return <div ref={ref} dangerouslySetInnerHTML={{ __html: render(w) ?? '' }} />;
+}
 
 export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string; kind: string }[] }) {
   const [host, setHost] = useState(hosts[0]?.id ?? '');
@@ -62,7 +79,6 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
   }, [host]);
 
   const ps = (d?.ps ?? []).filter((p) => { const s = q.trim().toLowerCase(); return !s || p.cmd.toLowerCase().includes(s) || p.usr.toLowerCase().includes(s); });
-  const sv = (html: string | null) => <div dangerouslySetInnerHTML={{ __html: html ?? '' }} />;
   const pid = d?.pids?.[sel];
 
   return (
@@ -95,14 +111,14 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
         <>
           <div className="rounded-lg border border-line p-3">
             <div className="mb-1 text-sm font-semibold">メモリ（RSS 積み上げ・プロセス別）</div>
-            {sv(area(d.scans, d.memStack.map((s) => s.rss), COLORS))}
+            <ChartBox render={(w) => area(d.scans, d.memStack.map((s) => s.rss), COLORS, w)} />
             <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
               {d.memStack.map((s, i) => <span key={i} className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[i % COLORS.length] }} />{s.name}</span>)}
             </div>
           </div>
           <div className="rounded-lg border border-line p-3">
             <div className="mb-1 text-sm font-semibold">CPU（%cpu 合計）</div>
-            {sv(line(d.scans, d.cpuTotal, 'var(--accent)', 110, '%'))}
+            <ChartBox render={(w) => line(d.scans, d.cpuTotal, 'var(--accent)', w, 110, '%')} />
           </div>
 
           <div className="rounded-lg border border-line p-3">
@@ -112,8 +128,8 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
             </div>
             {pid && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <div><div className="mb-1 text-xs text-muted">rss_kb（MB）</div>{sv(line(d.scans, pid.rss, '#7c5cd6', 110, 'M'))}</div>
-                <div><div className="mb-1 text-xs text-muted">%cpu</div>{sv(line(d.scans, pid.cpu, '#d33a3a', 110, '%'))}</div>
+                <div><div className="mb-1 text-xs text-muted">rss_kb（MB）</div><ChartBox render={(w) => line(d.scans, pid.rss, '#7c5cd6', w, 110, 'M')} /></div>
+                <div><div className="mb-1 text-xs text-muted">%cpu</div><ChartBox render={(w) => line(d.scans, pid.cpu, '#d33a3a', w, 110, '%')} /></div>
               </div>
             )}
           </div>
