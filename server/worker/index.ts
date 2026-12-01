@@ -18,7 +18,6 @@ import { analyzeWebDay, renderBreakdown, WEB_CLASS_LABEL, RECON_RE } from '../sr
 import { scanProcesses } from '../src/lib/procscan';
 import { scanCrypto } from '../src/lib/cryptoscan';
 import { refreshIocFeeds } from '../src/lib/ioc';
-import { scanIntel } from '../src/lib/intelscan';
 import { scanOutbound } from '../src/lib/outboundscan';
 import { correlateIncidents } from '../src/lib/correlate';
 import { recordEvent } from '../src/lib/events';
@@ -649,7 +648,6 @@ async function tick(n: number) {
     ['procScan', async () => { const n = await scanProcesses(); if (n) log(`procScan: ${n} alerts`); }, 5],
     ['cryptoScan', async () => { const n = await scanCrypto(); if (n) log(`cryptoScan: ${n} alerts`); }, 60],
     ['iocRefresh', async () => { const n = await refreshIocFeeds(); if (n) log(`iocRefresh: ${n} indicators`); }, 180],
-    ['intelScan', async () => { const n = await scanIntel(); if (n) log(`intelScan: ${n} alerts`); }, 30],
     ['outboundScan', async () => { const n = await scanOutbound(); if (n) log(`outboundScan: ${n} alerts`); }, 15],
     ['correlate', async () => { const n = await correlateIncidents(); if (n) log(`correlate: ${n} incidents`); }, 10],
     ['digest', digest, 5],

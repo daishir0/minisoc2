@@ -2,16 +2,16 @@
 // kind='incident' alert when dangerous signals co-occur (a kill chain). Server-side over the existing alerts
 // table — no new collection, host-type agnostic (pull hosts' alerts correlate too). Benign operational combos
 // (e.g. cert-expiry + package-change) score low and never become an incident; the weights below only escalate
-// when active-threat signals (intel/netconn/proc/log/file) line up.
+// when active-threat signals (netconn/proc/log/file) line up.
 import { q } from './db';
 import { raiseAlert } from './alerts';
 
 const WINDOW_H = 6;
 // Per-signal-kind weight. Active-threat kinds are heavy; pure operational kinds (crypto/state/baseline) are
 // light so they never form an incident on their own.
-const WEIGHT: Record<string, number> = { netconn: 4, intel: 3, proc: 3, log: 2, file: 3, state: 1, crypto: 1, disk: 1 };
-const ACTIVE = new Set(['netconn', 'intel', 'proc', 'log', 'file']);
-const KIND_JA: Record<string, string> = { netconn: '不審な通信先', intel: '既知悪性の通信元', proc: '不審プロセス/初見バイナリ', log: 'ログ脅威', file: 'ファイル改ざん', state: 'ホスト状態変化', crypto: '暗号/証明書', disk: 'ディスク逼迫' };
+const WEIGHT: Record<string, number> = { netconn: 4, proc: 3, log: 2, file: 3, state: 1, crypto: 1, disk: 1 };
+const ACTIVE = new Set(['netconn', 'proc', 'log', 'file']);
+const KIND_JA: Record<string, string> = { netconn: '不審な通信先', proc: '不審プロセス/初見バイナリ', log: 'ログ脅威', file: 'ファイル改ざん', state: 'ホスト状態変化', crypto: '暗号/証明書', disk: 'ディスク逼迫' };
 
 export async function correlateIncidents(): Promise<number> {
   const today = new Date().toISOString().slice(0, 10);

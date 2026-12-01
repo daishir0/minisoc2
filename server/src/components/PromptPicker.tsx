@@ -3,7 +3,6 @@
 import { useMemo, useState } from 'react';
 import { CopyBlock } from '@/components/CopyBlock';
 import { Masked } from '@/components/Mask';
-import { intelPrompt } from '@/lib/intelprompt';
 import { outboundPrompt } from '@/lib/outboundprompt';
 import { driftPrompt } from '@/lib/driftprompt';
 
@@ -16,13 +15,12 @@ export interface PickRow {
   ip?: string; raddr?: string; rport?: number; category?: string; source?: string; note?: string; proc?: string; exe?: string;
 }
 
-function build(kind: 'intel' | 'netconn' | 'drift', host: { host: string; address: string; hostId: string }, rows: PickRow[]): string {
-  if (kind === 'intel') return intelPrompt(host, rows.map((r) => ({ ip: r.ip ?? '', category: r.category ?? '', source: r.source ?? '', note: r.note })));
+function build(kind: 'netconn' | 'drift', host: { host: string; address: string; hostId: string }, rows: PickRow[]): string {
   if (kind === 'netconn') return outboundPrompt(host, rows.map((r) => ({ raddr: r.raddr ?? '', rport: r.rport ?? 0, category: r.category ?? '', source: r.source ?? '', proc: r.proc })));
   return driftPrompt(host, rows.map((r) => ({ exe: r.exe ?? '', note: r.note })));
 }
 
-export function PromptPicker({ kind, rows }: { kind: 'intel' | 'netconn' | 'drift'; rows: PickRow[] }) {
+export function PromptPicker({ kind, rows }: { kind: 'netconn' | 'drift'; rows: PickRow[] }) {
   const [sel, setSel] = useState<Set<string>>(() => new Set(rows.map((r) => r.id)));
   const [show, setShow] = useState(false);
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
