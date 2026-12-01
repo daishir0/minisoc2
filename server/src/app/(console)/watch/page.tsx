@@ -1,6 +1,7 @@
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
 import Link from 'next/link';
 import { ActionForm } from '@/components/ActionForm';
+import { CveSearch } from '@/components/CveSearch';
 import { Card, Sev, ago, vulnLink } from '@/components/ui';
 import { q } from '@/lib/db';
 import { addWatch, removeWatch } from '../actions';
@@ -31,8 +32,12 @@ export default async function WatchPage({ searchParams }: { searchParams: Promis
   return (
     <>
       <Breadcrumbs items={[CRUMB.home, { label: 'CVE監視' }]} />
+      <Card title="気になるCVEを調べる">
+        <p className="mb-3 text-sm text-muted">Xなどで見かけたCVEを入力して判定（Enter）。ホストごとに「🔴影響あり／🟠要確認（勧告待ち）／🟢影響なし」が出ます。該当しそうなら判定画面の「CVE監視に追加」で登録してください。</p>
+        <CveSearch />
+      </Card>
       <Card title="CVEを監視する">
-        <p className="mb-3 text-sm text-muted">監視中のCVEは、どのホストに出ても必ず通知し、修正が届いた時にも通知します。対処が済んで全ホストで解消すると自動的に「解決済み」になり、無駄な再照合・外部照会を止めます（再発すれば自動で監視に戻ります）。もう不要なら「アーカイブ」で履歴を残したまま停止できます。</p>
+        <p className="mb-3 text-sm text-muted">監視中のCVEは、深刻度に関係なく<b>どのホストに出ても必ず通知</b>し、<b>対策（修正版）が届いた時にも通知</b>します。対処が済んで全ホストで解消すると自動的に「解決済み」になり、無駄な再照合・外部照会を止めます（再発すれば自動で監視に戻ります）。もう不要なら「アーカイブ」で履歴を残したまま停止できます。CVE番号が分かっていれば下から直接登録もできます。</p>
         <ActionForm action={addWatch} className="flex flex-wrap gap-2">
           <input name="cve" className="input w-56" placeholder="CVE-2026-12345" required />
           <input name="note" className="input w-72" placeholder="メモ（例：php2shell）" />

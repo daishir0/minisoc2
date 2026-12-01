@@ -286,7 +286,14 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
     if (c.cvss != null) c.severity = fromScore(c.cvss);
   }
   const kev = new Set((await q<{ cve: string }>('SELECT cve FROM kev WHERE cve = ANY($1)', [[...new Set([...cands.values()].map((c) => c.vulnId))]])).map((r) => r.cve));
-  const watch = new Set((await q<{ cve: string }>("SELECT cve FROM watch_cves WHERE status <> 'archived'")).map((r) => r.cve));
+  const watch = new Map((await q<{ cve: string; created_at: Date; note: string | null }>("SELECT cve, created_at, note FROM watch_cves WHERE status <> 'archived'")).map((r) => [r.cve, r]));
+  // One context line for watched-CVE mails, so a "必ず通知" message explains itself: when it was put on
+  // watch (and the user's note), e.g. "このCVEは 2026/12/1 に監視登録されたものです（メモ：php2shell）。".
+  const watchCtx = (cve: string) => {
+    const w = watch.get(cve);
+    if (!w) return '';
+    return `このCVEは ${new Date(w.created_at).toLocaleDateString('ja-JP')} に監視登録されたものです${w.note ? `（メモ：${w.note}）` : ''}。`;
+  };
   const existing = new Map(
     (await q<{ id: string; vuln_id: string; ecosystem: string; pkg: string; status: string; kev: boolean; severity: string; systems: string[]; fixed: string }>(
       'SELECT id, vuln_id, ecosystem, pkg, status, kev, severity, systems, fixed FROM findings WHERE host_id=$1', [hostId],
@@ -367,10 +374,10 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
       // Notify the FIRST time a watched CVE is seen on this host/package — not every scan. A stable
       // dedupe key means "still detected, nothing changed" stays quiet; progress is reported separately
       // by the fix-available (below) and resolved (watch-fixed) alerts.
-      await raiseAlert({ kind: 'watch', severity: 'high', hostId, title: `[${host.name}] 監視中のCVEを検出：${label(c)}`, detail: fixed ? `修正版：${fixed}` : '修正版の情報なし', dedupeKey: `watch:${hostId}:${k}` });
+      await raiseAlert({ kind: 'watch', severity: 'high', hostId, title: `[${host.name}] 監視中のCVEを検出：${label(c)}`, detail: [watchCtx(c.vulnId), fixed ? `修正版：${fixed}` : '修正版の情報なし'].filter(Boolean).join(' '), dedupeKey: `watch:${hostId}:${k}` });
       // Still-unresolved watched CVE that just became actionable: a fix version is now known. Notify once
       // per (host, package, fix) so the user hears the moment they can act — not on every scan.
-      if (fixed) await raiseAlert({ kind: 'watch', severity: 'high', hostId, title: `[${host.name}] 監視中CVE ${c.vulnId} に対処可能：修正版が出ています（${c.pkg} → ${fixed.split(',')[0]}）`, detail: 'アップグレードで解消できます。このCVEは関心登録されています。', dedupeKey: `watch-fixable:${hostId}:${c.vulnId}|${c.pkg}|${fixed}` });
+      if (fixed) await raiseAlert({ kind: 'watch', severity: 'high', hostId, title: `[${host.name}] 監視中CVE ${c.vulnId} に対処可能：修正版が出ています（${c.pkg} → ${fixed.split(',')[0]}）`, detail: `アップグレードで解消できます。${watchCtx(c.vulnId)}`, dedupeKey: `watch-fixable:${hostId}:${c.vulnId}|${c.pkg}|${fixed}` });
     } else if (!quietSource(c.source) && !quietSystems(c) && ((isKev && policy.notifyKev) || atLeast(c.severity, policy.mailLevel))) {
       await raiseAlert({
         kind: isKev ? 'kev' : 'vuln',
