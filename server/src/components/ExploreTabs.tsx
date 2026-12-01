@@ -10,6 +10,9 @@ export async function ExploreTabs() {
     <SubTabs tabs={[
       { href: '/findings', label: '脆弱性', badge: c.vuln, tone: 'red' },
       { href: '/logs', label: 'ログ', badge: c.logThreat, tone: 'amber' },
+      { href: '/intel', label: '脅威インテリ', badge: c.intel, tone: 'red' },
+      { href: '/netconn', label: '不審な通信先', badge: c.netconn, tone: 'red' },
+      { href: '/incidents', label: '相関', badge: c.incident, tone: 'red' },
       { href: '/alerts', label: 'アラート', badge: c.detectAlerts, tone: 'red' },
       { href: '/changes', label: '変化の履歴' },
       { href: '/integrity', label: 'ファイル改ざん', badge: c.fileChange, tone: 'red' },

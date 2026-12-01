@@ -92,6 +92,9 @@ export interface TlsInfo {
 }
 export interface CryptoInfo { ssh: SshKeyInfo[]; tls: TlsInfo[] }
 
+// One established outbound TCP connection; remote endpoint matched against threat-intel feeds (ID8).
+export interface ConnInfo { raddr: string; rport: number; laddr?: string; lport?: number; pid?: number; exe?: string; cmd?: string }
+
 // System memory/swap (KB) + CPU core count at scan time; powers the dashboard's MAX lines and swap view.
 export interface SysInfo {
   memTotalKb: number;
@@ -116,6 +119,7 @@ export interface Report {
   services?: ServiceInfo[]; // running services (links applications to runtimes and OS packages)
   state: HostState;
   processes?: ProcInfo[]; // point-in-time process snapshot (ps)
+  connections?: ConnInfo[]; // established outbound TCP connections (ID8)
   sys?: SysInfo; // system memory/swap/CPU-core snapshot
   crypto?: CryptoInfo; // SSH host keys + TLS endpoints/certs (collected ~daily)
   files?: FileHash[] | null; // AIDE-style file-integrity scan (null = not collected this run)

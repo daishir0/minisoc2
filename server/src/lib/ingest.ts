@@ -289,6 +289,21 @@ export async function ingestReport(host: HostRow, r: Report): Promise<{ packages
             mb(r.sys.swapTotalKb), mb(Math.max(0, r.sys.swapTotalKb - r.sys.swapFreeKb)), Math.max(0, Math.round(r.sys.ncpu || 0))],
         );
       }
+      // Outbound connections: replace this host's snapshot (latest wins). Best-effort; pid 0 = unknown.
+      await c.query('DELETE FROM host_netconn WHERE host_id=$1', [host.id]);
+      if (Array.isArray(r.connections) && r.connections.length) {
+        const cs = r.connections.slice(0, 2000);
+        const seen = new Set<string>();
+        const uniq = cs.filter((x) => { const k = `${x.raddr}:${x.rport}:${x.pid ?? 0}`; if (seen.has(k)) return false; seen.add(k); return true; });
+        await c.query(
+          `INSERT INTO host_netconn(host_id, scanned_at, raddr, rport, laddr, lport, pid, exe, cmd)
+           SELECT $1, $2, * FROM unnest($3::text[], $4::int[], $5::text[], $6::int[], $7::int[], $8::text[], $9::text[])
+           ON CONFLICT (host_id, raddr, rport, pid) DO NOTHING`,
+          [host.id, scannedAt,
+            uniq.map((x) => x.raddr), uniq.map((x) => x.rport ?? 0), uniq.map((x) => x.laddr ?? ''), uniq.map((x) => x.lport ?? 0),
+            uniq.map((x) => x.pid ?? 0), uniq.map((x) => x.exe ?? null), uniq.map((x) => (x.cmd ?? '').slice(0, 256))],
+        );
+      }
       const ps = r.processes.slice(0, 5000);
       for (let i = 0; i < ps.length; i += 2000) {
         const ch = ps.slice(i, i + 2000);

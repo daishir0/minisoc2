@@ -94,6 +94,7 @@ echo '@@PORTS@@'; (ss -tlnH 2>/dev/null || netstat -an 2>/dev/null | grep -i lis
 # Headered form works on both Linux (procps) and FreeBSD 11+ (sakura); the header line is dropped at parse
 # time (non-numeric PID). FreeBSD's "-o key=" suppression is unreliable, so keep the header and skip it.
 echo '@@PROC@@'; ps -axww -o pid,ppid,user,pcpu,rss,vsz,stat,etime,args 2>/dev/null | head -n 2000
+echo '@@CONNS@@'; (netstat -an 2>/dev/null | grep -i estab || sockstat -4c 2>/dev/null) | head -n 300
 echo '@@SSHKEY@@'; for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && ssh-keygen -lf "$f" 2>/dev/null; done
 echo '@@HASH@@'
 for f in "$HOME/.ssh/authorized_keys" "$HOME/.ssh/known_hosts" "$HOME/.ssh/config"; do [ -f "$f" ] && printf '%s %s\\n' "$(_shaf "$f")" "$f"; done
@@ -150,7 +151,7 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000): Promise<
 // Only the top-level section headers terminate a section. The LOCKS/LOGS payloads contain their own
 // @@LOCK …@@ / @@ENDLOCK@@ (and @@LOG …@@ / @@ENDLOG@@) markers, which must NOT be treated as the
 // next section, or the section would be cut off at its first block.
-const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|SSHKEY|HASH|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
+const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|CONNS|SSHKEY|HASH|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
 function section(out: string, name: string): string {
   const start = out.indexOf(`@@${name}@@`);
   if (start < 0) return '';
@@ -230,6 +231,25 @@ export function parseProc(text: string): ProcInfo[] {
       stat: t[6].slice(0, 8), etime: t[7], cmd: t.slice(8).join(' ').slice(0, 1024),
     });
     if (out.length >= 4000) break;
+  }
+  return out;
+}
+
+// Parse @@CONNS@@ — either `netstat -an | grep ESTAB` or `sockstat -4c`. Remote endpoint only (no pid on
+// shared hosts). netstat foreign addr is "ip.port" (FreeBSD/BSD) or "ip:port"; sockstat has it as a column.
+export function parseConns(text: string): { raddr: string; rport: number }[] {
+  const out: { raddr: string; rport: number }[] = [];
+  const seen = new Set<string>();
+  const push = (ip: string, port: number) => {
+    if (!ip || /^(0\.0\.0\.0|127\.|\*|::1?$)/.test(ip)) return;
+    const k = `${ip}:${port}`; if (seen.has(k)) return; seen.add(k);
+    out.push({ raddr: ip, rport: port });
+  };
+  for (const line of text.split('\n')) {
+    // The foreign (remote) endpoint is the LAST ip.port / ip:port on the line for both netstat and sockstat.
+    const m = [...line.matchAll(/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})[.:](\d{1,5})\b/g)];
+    if (m.length >= 2) { const last = m[m.length - 1]; push(last[1], Number(last[2])); } // need both local+foreign
+    if (out.length >= 300) break;
   }
   return out;
 }
@@ -322,6 +342,7 @@ export async function pollPull(hostId: string): Promise<{ ok: boolean; packages?
     services: [],
     state: { ports: parsePorts(section(out, 'PORTS')), users: [], fileHashes },
     processes: parseProc(section(out, 'PROC')),
+    connections: parseConns(section(out, 'CONNS')),
     crypto: { ssh: parseSshKeys(section(out, 'SSHKEY')), tls: [] },
     files,
     filesTruncated: aideTruncated,
