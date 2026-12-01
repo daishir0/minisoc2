@@ -28,6 +28,9 @@ export async function buildFindingsWhere(sp: Record<string, string | undefined>)
   else if (!showAll && sp.kev !== '1') where.push(`(f.kev OR f.severity IN (${sevInSql(screenLevel)}))`);
   if (sp.host && /^[0-9a-f-]{36}$/.test(sp.host)) { params.push(sp.host); where.push(`f.host_id=$${params.length}`); }
   if (sp.kev === '1') where.push('f.kev');
+  // パッチ有無: has = 修正版あり（今すぐ対応可）, none = 修正版なし（ベンダー未提供・監視）。
+  if (sp.fix === 'has') where.push("f.fixed <> ''");
+  else if (sp.fix === 'none') where.push("f.fixed = ''");
   if (sp.source) { params.push(sp.source); where.push(`f.source=$${params.length}`); }
   if (sp.system) { params.push(sp.system); where.push(`$${params.length} = ANY(f.systems)`); }
   if (sp.q) { params.push(`%${sp.q}%`); where.push(`(f.vuln_id ILIKE $${params.length} OR f.pkg ILIKE $${params.length})`); }

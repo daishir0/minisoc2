@@ -16,9 +16,13 @@ import { dismissOnboarding } from './actions';
 // Home: the state of things in 30 seconds. Only KEV / critical / detections are surfaced.
 export default async function Home() {
   const policy = await getPolicy();
-  const [t] = await q<{ kev: string; critical: string; stale: string; hosts: string; exposed: string; logthreat: string; filechange: string }>(
+  const [t] = await q<{ kev: string; critical: string; actionable: string; nofix: string; stale: string; hosts: string; exposed: string; logthreat: string; filechange: string }>(
     `SELECT (SELECT count(*) FROM findings WHERE status='open' AND kev) AS kev,
             (SELECT count(*) FROM findings WHERE status='open' AND NOT kev AND severity IN (${sevInSql(policy.screenLevel)})) AS critical,
+            -- Of the screened (KEV・緊急以上) findings: how many can be acted on now (a fix exists) vs are
+            -- still waiting on the vendor (no released fix). Lets the home split "対応可能" from "監視のみ".
+            (SELECT count(*) FROM findings WHERE status='open' AND (kev OR severity IN (${sevInSql(policy.screenLevel)})) AND fixed <> '') AS actionable,
+            (SELECT count(*) FROM findings WHERE status='open' AND (kev OR severity IN (${sevInSql(policy.screenLevel)})) AND fixed = '') AS nofix,
             (SELECT count(*) FROM hosts WHERE stale_alerted AND NOT disabled) AS stale,
             (SELECT count(*) FROM hosts WHERE NOT disabled) AS hosts,
             (SELECT count(*) FROM systems WHERE exposure <> 'unknown') AS exposed,
@@ -62,6 +66,7 @@ export default async function Home() {
   ];
   const showOnboarding = !onboarding.dismissed && steps.some((s) => !s.done);
   const nKev = Number(t.kev), nCrit = Number(t.critical), nStale = Number(t.stale);
+  const nFix = Number(t.actionable), nNoFix = Number(t.nofix);
   const nLog = Number(t.logthreat), nFile = Number(t.filechange);
 
   return (
@@ -121,7 +126,8 @@ export default async function Home() {
         <Card><p className="text-lg">🟢 KEV・緊急の未対応、ログ脅威、監視ファイルの重要な変化、報告停止はありません（全{t.hosts}台）。</p></Card>
       ) : (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label={`脆弱性（KEV・${SEV_LABEL[policy.screenLevel]}以上）`} value={nKev + nCrit || '—'} href="/findings" tone={nKev + nCrit ? 'text-red-600' : 'text-muted'} />
+          <Stat label={`対応可能（パッチあり・KEV・${SEV_LABEL[policy.screenLevel]}以上）`} value={nFix || '—'} href="/findings?fix=has" tone={nFix ? 'text-red-600' : 'text-muted'} />
+          <Stat label="パッチ未提供（監視のみ）" value={nNoFix || '—'} href="/findings?fix=none" tone={nNoFix ? 'text-amber-600' : 'text-muted'} />
           <Stat label="ログ脅威（24時間）" value={nLog || '—'} href="/logs" tone={nLog ? 'text-orange-500' : 'text-muted'} />
           <Stat label="ファイル変化（前日比・重要）" value={nFile || '—'} href="/integrity" tone={nFile ? 'text-red-600' : 'text-muted'} />
           <Stat label={`報告停止（全${t.hosts}台）`} value={nStale || '—'} href="/hosts" tone={nStale ? 'text-orange-500' : 'text-muted'} />

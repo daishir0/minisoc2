@@ -18,6 +18,12 @@ function Bkt({ f }: { f: { kev: boolean; epss: number | null; pub: boolean; seve
   return <span className={`rounded px-1.5 py-0.5 text-[10px] ${BKT_CLS[b]}`} title="優先度（KEV→公開露出→EPSS→深刻度）">{BUCKET_LABEL[b]}</span>;
 }
 const epssPct = (e: number | null) => (e != null ? `EPSS ${Math.round(e * 100)}%` : '');
+// パッチ有無バッジ。修正版が分かっていれば「今すぐ対応可」、空ならベンダー未提供（監視のみ）。
+function Patch({ fixed }: { fixed: string }) {
+  return fixed
+    ? <span className="rounded px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" title={`修正版：${fixed}`}>パッチあり</span>
+    : <span className="rounded px-1.5 py-0.5 text-[10px] bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300" title="ベンダーからの修正版はまだ提供されていません（監視のみ。公開されれば自動で通知します）">パッチ未提供</span>;
+}
 
 const PAGE = 100;
 const STATUS_LABEL: Record<string, string> = { open: '未対応', suppressed: '影響なし（VEX）', resolved: '解消済み' };
@@ -62,6 +68,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
         <select name="status" defaultValue={status} className="input sm:w-auto"><option value="open">未対応</option><option value="suppressed">影響なし（VEX）</option><option value="resolved">解消済み</option></select>
         <select name="severity" defaultValue={sevParam || (showAll ? '__all__' : '__act__')} className="input sm:w-auto"><option value="__act__">深刻度：要対応（KEV・{SEV_LABEL[screenLevel]}以上）</option><option value="__all__">深刻度：すべて</option>{SEV_VALUES.map((s) => <option key={s} value={s}>{SEV_LABEL[s]}</option>)}</select>
         <select name="source" defaultValue={sp.source ?? ''} className="input sm:w-auto"><option value="">種別：すべて</option><option value="os-advisory">OSパッケージ</option><option value="osv">アプリ依存</option></select>
+        <select name="fix" defaultValue={sp.fix ?? ''} className="input sm:w-auto"><option value="">パッチ：すべて</option><option value="has">パッチあり（対応可）</option><option value="none">パッチ未提供（監視）</option></select>
         <label className="flex items-center gap-1"><input type="checkbox" name="kev" value="1" defaultChecked={sp.kev === '1'} /> KEVのみ</label>
         <input name="q" defaultValue={sp.q ?? ''} placeholder="CVE またはパッケージ名" className="input col-span-2 sm:w-48" />
         {sp.host && <input type="hidden" name="host" value={sp.host} />}
@@ -76,7 +83,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
       <ul className="divide-y divide-line md:hidden">
         {rows.map((f) => (
           <li key={f.id} className="py-3 text-sm">
-            <div className="flex flex-wrap items-center gap-2"><Bkt f={f} /><Sev s={f.severity} />{f.kev && <Kev />}{vulnLink(f.vuln_id)}{f.cvss && <span className="text-xs text-muted">CVSS {f.cvss}</span>}{f.epss != null && <span className="text-xs text-muted">{epssPct(f.epss)}</span>}{f.pub && <span className="rounded bg-red-100 px-1 text-[10px] text-red-700 dark:bg-red-950 dark:text-red-200">公開</span>}</div>
+            <div className="flex flex-wrap items-center gap-2"><Bkt f={f} /><Patch fixed={f.fixed} /><Sev s={f.severity} />{f.kev && <Kev />}{vulnLink(f.vuln_id)}{f.cvss && <span className="text-xs text-muted">CVSS {f.cvss}</span>}{f.epss != null && <span className="text-xs text-muted">{epssPct(f.epss)}</span>}{f.pub && <span className="rounded bg-red-100 px-1 text-[10px] text-red-700 dark:bg-red-950 dark:text-red-200">公開</span>}</div>
             {f.summary && <div className="mt-1 text-xs text-muted">{f.summary}</div>}
             <div className="mt-1 break-all font-mono text-xs">{f.pkg} <span className="text-muted">{f.version.slice(0, 80)}</span></div>
             {f.fixed && <div className="break-all text-xs text-muted">修正版：{f.fixed.slice(0, 80)}</div>}
@@ -104,7 +111,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
       </ul>
       <div className="hidden overflow-x-auto md:block">
         <table className="tbl">
-          <thead><tr><th>優先</th><th>深刻度</th><th>脆弱性</th><th>パッケージ</th><th>修正版</th><th>ホスト</th><th>検出</th><th></th></tr></thead>
+          <thead><tr><th>優先</th><th>深刻度</th><th>脆弱性</th><th>パッケージ</th><th>パッチ / 修正版</th><th>ホスト</th><th>検出</th><th></th></tr></thead>
           <tbody>
             {rows.map((f) => (
               <tr key={f.id}>
@@ -112,7 +119,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
                 <td className="whitespace-nowrap"><Sev s={f.severity} /> {f.kev && <Kev />}{f.cvss && <div className="text-xs text-muted">CVSS {f.cvss}</div>}{f.epss != null && <div className="text-xs text-muted">{epssPct(f.epss)}</div>}</td>
                 <td>{vulnLink(f.vuln_id)}{f.summary && <div className="max-w-md text-xs text-muted">{f.summary}</div>}</td>
                 <td><div className="font-mono text-xs">{f.pkg}</div><div className="max-w-xs truncate text-xs text-muted" title={f.version}>{f.ecosystem} {f.version}</div></td>
-                <td className="max-w-[12rem] truncate font-mono text-xs" title={f.fixed}>{f.fixed || '-'}</td>
+                <td className="max-w-[12rem]"><Patch fixed={f.fixed} /><div className="mt-0.5 truncate font-mono text-xs text-muted" title={f.fixed}>{f.fixed || '-'}</div></td>
                 <td><Link className="text-accent" href={`/hosts/${f.host_id}`}><Masked kind="host">{f.host}</Masked></Link></td>
                 <td className="whitespace-nowrap text-xs">{ago(f.first_seen)}</td>
                 <td>

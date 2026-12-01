@@ -288,8 +288,8 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
   const kev = new Set((await q<{ cve: string }>('SELECT cve FROM kev WHERE cve = ANY($1)', [[...new Set([...cands.values()].map((c) => c.vulnId))]])).map((r) => r.cve));
   const watch = new Set((await q<{ cve: string }>("SELECT cve FROM watch_cves WHERE status <> 'archived'")).map((r) => r.cve));
   const existing = new Map(
-    (await q<{ id: string; vuln_id: string; ecosystem: string; pkg: string; status: string; kev: boolean; severity: string; systems: string[] }>(
-      'SELECT id, vuln_id, ecosystem, pkg, status, kev, severity, systems FROM findings WHERE host_id=$1', [hostId],
+    (await q<{ id: string; vuln_id: string; ecosystem: string; pkg: string; status: string; kev: boolean; severity: string; systems: string[]; fixed: string }>(
+      'SELECT id, vuln_id, ecosystem, pkg, status, kev, severity, systems, fixed FROM findings WHERE host_id=$1', [hostId],
     )).map((f) => [`${f.vuln_id}\u0000${f.ecosystem}\u0000${f.pkg}`, f]),
   );
 
@@ -343,6 +343,22 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
       if (isKev && !f.kev && f.status !== 'suppressed') {
         kevAdded.push(c);
         await raiseAlert({ kind: 'kev', severity: 'critical', hostId, title: `[${host.name}] 悪用が確認されました（CISA KEV）：${label(c)}`, detail: fixed ? `修正版：${fixed}` : '', dedupeKey: `kev:${hostId}:${k}` });
+      }
+      // A finding that had NO released fix now has one: tell the user they can finally act — the whole
+      // point of not re-checking "まだパッチ出てない?" by hand. Once per (host, CVE, pkg, fixed). Watched
+      // CVEs get their own watch-fixable alert below, so skip them here to avoid a double. Placed before the
+      // not-reopened `continue` so it fires for steadily-open findings (the usual case for this transition).
+      if (!f.fixed && fixed && f.status === 'open' && !watch.has(c.vulnId) && !quietSource(c.source)
+          && (isKev ? policy.notifyKev : atLeast(c.severity, policy.mailLevel))) {
+        await raiseAlert({
+          kind: isKev ? 'kev' : 'vuln',
+          severity: isKev ? 'critical' : (c.severity as 'critical' | 'high' | 'medium' | 'low'),
+          hostId,
+          title: `[${host.name}] パッチ提供：${label(c)}`,
+          detail: `これまで修正版なしでしたが、修正版が公開されました（${c.pkg} → ${fixed.split(',')[0]}）。アップグレードで解消できます。`,
+          dedupeKey: `fix-avail:${hostId}:${c.vulnId}|${c.pkg}|${fixed}`,
+        });
+        await recordEvent({ hostId, kind: 'vuln_new', important: isKev || atLeast(c.severity, 'high'), title: `${host.name}：${c.vulnId} に修正版が出ました（${c.pkg} → ${fixed.split(',')[0]}）` });
       }
       if (!reopened) continue;
     }
