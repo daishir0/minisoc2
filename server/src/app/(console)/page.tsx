@@ -126,8 +126,18 @@ export default async function Home() {
         <Card><p className="text-lg">🟢 KEV・緊急の未対応、ログ脅威、監視ファイルの重要な変化、報告停止はありません（全{t.hosts}台）。</p></Card>
       ) : (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label={`対応可能（パッチあり・KEV・${SEV_LABEL[policy.screenLevel]}以上）`} value={nFix || '—'} href="/findings?fix=has" tone={nFix ? 'text-red-600' : 'text-muted'} />
-          <Stat label="パッチ未提供（監視のみ）" value={nNoFix || '—'} href="/findings?fix=none" tone={nNoFix ? 'text-amber-600' : 'text-muted'} />
+          {/* One tile: 対応可能（パッチあり）を主役に、パッチ未提供を補足で併記。各行から該当フィルタへ。 */}
+          <div className="rounded-lg border border-line bg-panel p-4">
+            <div className="text-xs text-muted">脆弱性（KEV・{SEV_LABEL[policy.screenLevel]}以上）</div>
+            <Link href="/findings?fix=has" className="mt-1 flex items-baseline gap-2">
+              <span className={`text-2xl font-semibold ${nFix ? 'text-red-600' : 'text-muted'}`}>{nFix || '—'}</span>
+              <span className="text-xs text-muted">対応可能（パッチあり）</span>
+            </Link>
+            <Link href="/findings?fix=none" className="mt-1 flex items-baseline gap-1 text-xs">
+              <span className={`font-semibold ${nNoFix ? 'text-amber-600' : 'text-muted'}`}>＋{nNoFix}</span>
+              <span className="text-muted">パッチ未提供（監視のみ）</span>
+            </Link>
+          </div>
           <Stat label="ログ脅威（24時間）" value={nLog || '—'} href="/logs" tone={nLog ? 'text-orange-500' : 'text-muted'} />
           <Stat label="ファイル変化（前日比・重要）" value={nFile || '—'} href="/integrity" tone={nFile ? 'text-red-600' : 'text-muted'} />
           <Stat label={`報告停止（全${t.hosts}台）`} value={nStale || '—'} href="/hosts" tone={nStale ? 'text-orange-500' : 'text-muted'} />
