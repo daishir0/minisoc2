@@ -107,6 +107,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <Field label="ログ検知で無視するIP" hint="自分のサーバーや監視サービスのIPなど。スペース・カンマ・改行区切り。"><textarea name="ignoreIps" rows={2} className="input font-mono" defaultValue={(p.ignoreIps ?? []).join('\n')} /></Field>
           <Field label="既定の許可接続元IP（全ホスト共通）" hint="エージェント/SSHの接続を許可するIP・CIDR（例 203.0.113.0/24）。改行かカンマ区切り。空欄なら制限なし。ホストごとに個別設定した場合はそちらが優先されます。"><textarea name="defaultAllowedIps" rows={2} className="input font-mono" defaultValue={(p.defaultAllowedIps ?? []).join('\n')} placeholder="203.0.113.0/24&#10;2001:db8::/32" /></Field>
           <Field label="ディスク使用率の上限（%）" hint="超えると生ログの保存を一時停止します（ルール判定と集計は続けます）。"><input name="diskGuardPercent" type="number" className="input" defaultValue={p.diskGuardPercent} /></Field>
+          <Field label="証明書 期限警告（日）" hint="TLS証明書が失効まで何日以内になったら警告（高）を出すか。既定7日。失効済みは常に緊急。この日数より前には出しません。"><input name="certExpiryDays" type="number" min={1} max={365} className="input" defaultValue={p.certExpiryDays ?? 7} /></Field>
           <button className="btn">保存</button>
         </ActionForm>
       </Card>

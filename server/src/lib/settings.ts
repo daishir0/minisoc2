@@ -39,6 +39,7 @@ export interface PolicySettings {
   webSpikeMult: number;
   webTransferMB: number;
   fail2banBanFloor: number;
+  certExpiryDays: number; // TLS 証明書: 失効まで何日以内で警告（高）を出すか。失効済みは常に緊急。
 }
 
 export const DEFAULT_MAIL: MailSettings = {
@@ -48,6 +49,7 @@ export const DEFAULT_MAIL: MailSettings = {
 export const DEFAULT_POLICY: PolicySettings = {
   screenLevel: 'critical', mailLevel: 'critical', watchAlwaysImmediate: false, notifyKev: true, staleHours: 26, fullRematchHour: 6, logRetentionDays: 30, diskGuardPercent: 90, ignoreIps: [], digestHour: 8, osvCacheHours: 20, defaultAllowedIps: [],
   webReqFloor: 300, web4xxFloor: 300, web5xxFloor: 30, webSpikeMult: 3, webTransferMB: 300, fail2banBanFloor: 20,
+  certExpiryDays: 7,
 };
 
 export async function getSetting<T>(key: string, fallback: T): Promise<T> {

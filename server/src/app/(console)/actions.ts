@@ -86,6 +86,7 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
     // Web-analytics thresholds: no form fields yet, preserved from current (defaults in DEFAULT_POLICY).
     webReqFloor: cur.webReqFloor, web4xxFloor: cur.web4xxFloor, web5xxFloor: cur.web5xxFloor,
     webSpikeMult: cur.webSpikeMult, webTransferMB: cur.webTransferMB, fail2banBanFloor: cur.fail2banBanFloor,
+    certExpiryDays: num('certExpiryDays', 1, 365, cur.certExpiryDays ?? 7),
   };
   await setSetting('policy', next);
   revalidatePath('/settings');

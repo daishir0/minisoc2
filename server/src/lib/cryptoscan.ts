@@ -4,6 +4,7 @@
 // old-protocol finding is per vhost (a config issue). RSA-2048 / missing HSTS are shown in the UI (🟡) only.
 import { q } from './db';
 import { raiseAlert } from './alerts';
+import { getPolicy } from './settings';
 import type { TlsInfo } from './payload';
 
 // EC/Ed25519 key sizes are NOT comparable to RSA: ECDSA P-256 (256-bit) ≈ RSA-3072 and is strong. Only
@@ -28,6 +29,7 @@ interface Row { host_id: string; name: string; kind: string; vhost: string; cert
 
 export async function scanCrypto(): Promise<number> {
   const today = new Date().toISOString().slice(0, 10);
+  const warnDays = Math.max(1, (await getPolicy()).certExpiryDays || 7); // 失効まで何日以内で警告（設定可能）
   const rows = await q<Row>(
     `SELECT hc.host_id, h.name, hc.kind, hc.vhost, hc.cert_cn, hc.key_algo, hc.key_bits, hc.sig_algo, hc.not_after, hc.protocols, hc.cert_fp
      FROM host_crypto hc JOIN hosts h ON h.id=hc.host_id WHERE NOT h.disabled`);
@@ -54,9 +56,10 @@ export async function scanCrypto(): Promise<number> {
       if (isSha1(r.sig_algo)) await fire(r, ckey, 'sha1', 'high', `SHA-1署名証明書：${r.cert_cn || r.vhost}`, `${label}：署名 ${r.sig_algo}。再発行してください。`);
       if (r.not_after) {
         const days = Math.floor((Date.parse(String(r.not_after)) - Date.now()) / 86400_000);
+        // Expired is always critical; within the configurable window (default 7 days) warn (high). No alert
+        // before the window — the threshold is 証明書期限警告（日）in 設定.
         if (days < 0) await fire(r, ckey, 'expired', 'critical', `証明書 期限切れ：${r.cert_cn || r.vhost}`, `${label}：${-days}日前に失効。至急更新を。`);
-        else if (days <= 7) await fire(r, ckey, 'expiry7', 'high', `証明書 期限${days}日：${r.cert_cn || r.vhost}`, `${label}：有効期限まで ${days}日。更新（LE自動更新の稼働）を確認してください。`);
-        else if (days <= 30) await fire(r, ckey, 'expiry30', 'medium', `証明書 期限${days}日：${r.cert_cn || r.vhost}`, `${label}：有効期限まで ${days}日。更新予定を確認してください。`);
+        else if (days <= warnDays) await fire(r, ckey, 'expiry', 'high', `証明書 期限${days}日：${r.cert_cn || r.vhost}`, `${label}：有効期限まで ${days}日（警告しきい値 ${warnDays}日）。更新（LE自動更新の稼働）を確認してください。`);
       }
     }
     // --- per-vhost config: old TLS protocol enabled ---
