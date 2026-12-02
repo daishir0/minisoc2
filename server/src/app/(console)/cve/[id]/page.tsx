@@ -4,7 +4,9 @@ import { notFound } from 'next/navigation';
 import { CveSearch } from '@/components/CveSearch';
 import { Card, Kev, Sev, ago } from '@/components/ui';
 import { lookupCve, normalizeCve, type HostState } from '@/lib/cvelookup';
-import { watchCve } from '../../actions';
+import { q } from '@/lib/db';
+import { CveProjectPicker, type CveProjectRow } from '@/components/CveProjectPicker';
+import { watchCve, suppressCveSystems, unsuppressVex } from '../../actions';
 
 const STATE: Record<HostState, { icon: string; label: string; cls: string }> = {
   affected: { icon: '🔴', label: '影響あり', cls: 'text-red-600' },
@@ -29,6 +31,36 @@ export default async function CveDetail({ params, searchParams }: { params: Prom
   const v = await lookupCve(cve, refresh === '1');
   const o = OVERALL[v.overall];
   const ext = v.external;
+
+  // Dependency findings for this CVE, broken out per project (system) so the user can investigate and judge
+  // each project individually. finding.systems already excludes systems already marked 影響なし (finding_vex),
+  // which we re-add below as "判定済み". OS/distro findings are not per-project, so they are excluded here.
+  const depFindings = await q<{ host_id: string; host: string; address: string; ecosystem: string; pkg: string; version: string; fixed: string; systems: string[] }>(
+    `SELECT f.host_id, h.name AS host,
+       COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END, '') AS address,
+       f.ecosystem, f.pkg, f.version, f.fixed, f.systems
+     FROM findings f JOIN hosts h ON h.id=f.host_id LEFT JOIN pull_targets pt ON pt.host_id=h.id
+     WHERE f.status='open' AND f.ecosystem NOT IN ('os','rpm')
+       AND (f.vuln_id=$1 OR EXISTS (SELECT 1 FROM vulns vv WHERE (vv.id=f.vuln_id OR f.vuln_id = ANY(vv.aliases)) AND $1 = ANY(vv.aliases)))`,
+    [cve]);
+  const depBlocks = await Promise.all(depFindings.map(async (f) => {
+    const activeRoots = (f.systems ?? []).filter((r) => r && r !== '__os__');
+    const vex = await q<{ id: number; system_root: string; reason: string }>(
+      `SELECT id, system_root, reason FROM finding_vex WHERE host_id=$1 AND vuln_id=$2 AND ecosystem=$3 AND pkg=$4`,
+      [f.host_id, cve, f.ecosystem, f.pkg]);
+    const allRoots = [...new Set([...activeRoots, ...vex.map((x) => x.system_root)])];
+    const sysInfo = allRoots.length
+      ? await q<{ root: string; name: string; exposure: string }>(`SELECT root, name, exposure FROM systems WHERE host_id=$1 AND root = ANY($2::text[])`, [f.host_id, allRoots])
+      : [];
+    const infoBy = new Map(sysInfo.map((s) => [s.root, s]));
+    const vexBy = new Map(vex.map((x) => [x.system_root, x]));
+    const projects: CveProjectRow[] = allRoots.map((root) => ({
+      root, name: infoBy.get(root)?.name ?? root.replace(/^.*\//, ''), exposure: infoBy.get(root)?.exposure ?? '',
+      version: f.version, vexId: vexBy.get(root)?.id ?? null, vexReason: vexBy.get(root)?.reason ?? null,
+    })).sort((a, b) => (a.vexId == null ? 0 : 1) - (b.vexId == null ? 0 : 1) || a.name.localeCompare(b.name));
+    return { f, projects };
+  }));
+  const hasDep = depBlocks.some((b) => b.projects.length);
 
   return (
     <>
@@ -68,6 +100,27 @@ export default async function CveDetail({ params, searchParams }: { params: Prom
           ))}
         </ul>
       </Card>
+
+      {hasDep && (
+        <Card title="影響プロジェクト（横断調査・一括で「影響なし」登録）">
+          <p className="mb-3 text-xs text-muted">同じCVEでも、プロジェクトごとに本当に影響があるかは異なります（開発専用依存・未使用の間接依存・到達不能など）。プロジェクトを選んで横断調査プロンプト（READ-ONLY）を生成し、影響のないものだけ「影響なし（VEX）」としてまとめて登録できます。登録した分だけ緊急の数が下がり、影響があるものはアップグレード対象として残ります。</p>
+          <div className="space-y-5">
+            {depBlocks.filter((b) => b.projects.length).map((b) => (
+              <div key={`${b.f.ecosystem}:${b.f.pkg}`}>
+                <div className="mb-2 text-sm font-semibold">{b.f.ecosystem} <span className="font-mono">{b.f.pkg}</span> <span className="text-muted">{b.f.version} → 修正版 {b.f.fixed || '不明'}</span></div>
+                <CveProjectPicker
+                  cve={cve} pkg={b.f.pkg} ecosystem={b.f.ecosystem} fixed={b.f.fixed}
+                  host={{ host: b.f.host, address: b.f.address, hostId: b.f.host_id }}
+                  projects={b.projects}
+                  onSuppress={suppressCveSystems.bind(null, b.f.host_id, cve, b.f.ecosystem, b.f.pkg)}
+                  undoAction={unsuppressVex}
+                  back={`/cve/${cve}`}
+                />
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="この CVE について（NVD）">

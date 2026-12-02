@@ -359,6 +359,29 @@ export async function suppressSelected(ids: string[], reason: string, note: stri
   return { n: rows.length };
 }
 
+// CVE-centric bulk per-system VEX: mark ONE CVE "not affected" across SEVERAL projects (systems) at once —
+// the cross-project counterpart of suppressSelected. Writes finding_vex for each selected system of the same
+// (host, vuln, pkg); re-matching then drops those systems from the finding, so only the judged projects stop
+// counting while the rest stay critical.
+export async function suppressCveSystems(hostId: string, vulnId: string, ecosystem: string, pkg: string, systemRoots: string[], reason: string, note: string): Promise<{ n: number }> {
+  const u = await requireUser();
+  const roots = (systemRoots || []).filter((r) => typeof r === 'string' && r && r.length < 500);
+  if (!/^[0-9a-f-]{36}$/.test(hostId) || !vulnId || !pkg || !roots.length || !(VEX_JUSTIFICATIONS as readonly string[]).includes(reason)) return { n: 0 };
+  for (const root of roots) {
+    await q(
+      `INSERT INTO finding_vex(host_id, system_root, vuln_id, ecosystem, pkg, reason, note, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (host_id, system_root, vuln_id, ecosystem, pkg)
+       DO UPDATE SET reason=EXCLUDED.reason, note=EXCLUDED.note, created_by=EXCLUDED.created_by, created_at=now()`,
+      [hostId, root, vulnId, ecosystem, pkg, reason, String(note ?? '').slice(0, 1000), u.email]);
+  }
+  await q('UPDATE hosts SET needs_match=true WHERE id=$1', [hostId]);
+  await opsEvent(`${vulnId}（${pkg}）を ${roots.length} プロジェクトで「影響なし」と判断（${reason}）`, hostId);
+  revalidatePath(`/cve/${vulnId}`);
+  revalidatePath('/findings'); revalidatePath('/hosts');
+  return { n: roots.length };
+}
+
 // Undo a per-system VEX judgment (the "re-evaluate" button). Re-matching restores the system.
 export async function unsuppressVex(fd: FormData): Promise<void> {
   await requireUser();
