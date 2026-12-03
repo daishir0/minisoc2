@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { bestFixTarget, recommendedTarget } from '@/lib/version';
 import { suppressSelected } from '@/app/(console)/actions';
@@ -395,7 +396,7 @@ export function RemediationPicker({ host, address, path, system, systemId, osId,
               <tr key={f.id} className={`cursor-pointer ${ROW[t]}`} onClick={() => toggle(f.id)}>
                 <td><input type="checkbox" checked={sel.has(f.id)} onChange={() => toggle(f.id)} onClick={(e) => e.stopPropagation()} /></td>
                 <td><span className={`rounded px-1.5 py-0.5 text-[10px] ${CHIP[t]}`}>{LABEL[t]}</span></td>
-                <td className="whitespace-nowrap font-mono text-xs">{f.cve}</td>
+                <td className="whitespace-nowrap font-mono text-xs"><span className="inline-flex items-center gap-1">{f.cve}{/^CVE-/.test(f.cve) && <Link href={`/cve/${f.cve}`} onClick={(e) => e.stopPropagation()} className="rounded border border-line px-1 text-[10px] text-muted hover:text-fg" title="このCVEを横断調査・プロジェクトごとに影響なし登録">🔎 横断</Link>}</span></td>
                 <td className="break-all font-mono text-xs">{f.pkg}</td>
                 <td className="whitespace-nowrap font-mono text-xs text-muted">{f.version.slice(0, 20)}{(() => { const t = bestFixTarget(f.version, (f.fixed || '').split(/,\s*/)); return t ? ` → ${t.slice(0, 20)}` : ''; })()}</td>
                 <td className="whitespace-nowrap">{f.osStatus === 'pending'
