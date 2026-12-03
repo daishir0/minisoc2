@@ -57,11 +57,6 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
   const sysVersion = `COALESCE((SELECT string_agg(DISTINCT p.version, ', ' ORDER BY p.version) FROM host_packages p
        WHERE p.host_id=f.host_id AND p.ecosystem=f.ecosystem AND p.name=f.pkg AND $2 = ANY(p.systems)
          AND p.version = ANY(string_to_array(f.version, ', '))), f.version)`;
-  const top = await q<{ vuln_id: string; pkg: string; version: string; fixed: string; severity: string; kev: boolean }>(
-    `SELECT f.vuln_id, f.pkg, ${sysVersion} AS version, f.fixed, f.severity, f.kev FROM findings f WHERE f.host_id=$1 AND f.status='open' AND $2 = ANY(f.systems)
-     ORDER BY f.kev DESC, CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END LIMIT 10`,
-    [s.host_id, s.root],
-  );
   const excludes = await q<{ id: number; pattern: string; reason: string; created_by: string; created_at: Date; review: string | null; n: string }>(
     `SELECT e.id, e.pattern, e.reason, e.created_by, e.created_at, to_char(e.review_date, 'YYYY-MM-DD') AS review,
        (SELECT count(*) FROM host_packages_excluded x WHERE x.host_id=$2 AND x.system_root=$3 AND x.pattern=e.pattern) AS n
@@ -315,20 +310,6 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
           )}
         </Card>
       )}
-
-      <Card title="優先して対応すべき脆弱性（上位10件）">
-        {top.length === 0 ? <p className="text-sm text-muted">未対応の脆弱性はありません。</p> : (
-          <ul className="divide-y divide-line text-sm">
-            {top.map((f) => (
-              <li key={f.vuln_id + f.pkg} className="flex flex-wrap items-center gap-2 py-2">
-                <Sev s={f.severity} />{f.kev && <Kev />}{vulnLink(f.vuln_id)}
-                <span className="font-mono text-xs">{f.pkg} {f.version.slice(0, 40)}</span>
-                {f.fixed && <span className="text-xs text-muted">→ {f.fixed.slice(0, 40)}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
         </div>
       </details>
     </>
