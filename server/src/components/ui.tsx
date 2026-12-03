@@ -53,10 +53,12 @@ export function ago(d: Date | string | null | undefined): string {
 }
 
 export function vulnLink(id: string) {
-  const href = /^CVE-/.test(id) ? `https://nvd.nist.gov/vuln/detail/${id}` : `https://osv.dev/vulnerability/${id}`;
+  const isCve = /^CVE-/.test(id);
+  const href = isCve ? `https://nvd.nist.gov/vuln/detail/${id}` : `https://osv.dev/vulnerability/${id}`;
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="font-mono text-accent hover:underline">
-      {id}
-    </a>
+    <span className="inline-flex items-center gap-1.5">
+      <a href={href} target="_blank" rel="noreferrer" className="font-mono text-accent hover:underline">{id}</a>
+      {isCve && <Link href={`/cve/${id}`} className="whitespace-nowrap rounded border border-line px-1 text-[10px] text-muted hover:text-fg" title="このCVEをminisoc2内で横断調査・プロジェクトごとに影響なし登録">🔎 横断</Link>}
+    </span>
   );
 }
