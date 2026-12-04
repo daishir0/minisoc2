@@ -31,12 +31,20 @@ const GRADE_TONE: Record<string, string> = { A: 'bg-emerald-600', B: 'bg-emerald
 function Grade({ g }: { g: string }) {
   return <span className={`inline-block rounded px-1.5 text-[11px] font-semibold leading-5 text-white ${GRADE_TONE[g] ?? 'bg-gray-500'}`}>{g || '—'}</span>;
 }
-// Column header with a plain-language tooltip (dotted underline hints it is hoverable; title works on desktop,
-// and the text stays readable on touch where there is no hover).
+// Column header whose meaning is revealed on BOTH hover (desktop) and tap (touch). The ⓘ marker toggles a
+// small popover; title= keeps the native desktop tooltip too. Tap again or tap elsewhere (blur) to close.
 function Th({ label, help, className = '' }: { label: string; help: string; className?: string }) {
+  const [open, setOpen] = useState(false);
   return (
     <th className={`whitespace-nowrap px-2 py-1.5 text-left font-medium ${className}`}>
-      <span title={help} className="cursor-help border-b border-dotted border-muted/60">{label}</span>
+      <button type="button" title={help} onClick={() => setOpen((o) => !o)} onBlur={() => setOpen(false)}
+        className="relative inline-flex cursor-help items-center gap-0.5 text-left font-medium">
+        <span className="border-b border-dotted border-muted/60">{label}</span>
+        <span aria-hidden className="text-[9px] text-muted">ⓘ</span>
+        {open && (
+          <span className="absolute left-0 top-full z-30 mt-1 w-56 whitespace-normal rounded-md border border-line bg-panel p-2 text-[11px] font-normal leading-snug text-fg shadow-lg">{help}</span>
+        )}
+      </button>
     </th>
   );
 }
