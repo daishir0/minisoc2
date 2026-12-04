@@ -42,6 +42,22 @@ function parseCert(text: string): Partial<TlsInfo> {
   return { certCn: cn, keyAlgo, keyBits, sigAlgo, notBefore: iso(nb), notAfter: iso(na), certFp: fp, san };
 }
 
+// Issuing CA (chain) key — Chrome will stop trusting TLS certs that chain to an ECDSA P-256 CA from
+// 2027-03-15, so we grab the SECOND cert of the presented chain (index 1 = issuing CA) and read its key.
+// Uses the live handshake so it is independent of whether SSLCertificateFile is a fullchain. Read-only.
+async function caKey(vhost: string): Promise<{ caCn: string; caKeyAlgo: string; caKeyBits: number }> {
+  const empty = { caCn: '', caKeyAlgo: '', caKeyBits: 0 };
+  if (!/^[A-Za-z0-9.*_-]{1,253}$/.test(vhost)) return empty;
+  const pipe = `echo | openssl s_client -connect 127.0.0.1:443 -servername ${vhost} -showcerts 2>/dev/null | awk 'BEGIN{c=-1} /-----BEGIN CERTIFICATE-----/{c++} {if(c==1)print} /-----END CERTIFICATE-----/{if(c==1)exit}' | openssl x509 -noout -subject -text 2>/dev/null`;
+  const r = await run('sh', ['-c', pipe], 12_000).catch(() => ({ ok: false, stdout: '', stderr: '' }));
+  const t = r.stdout || '';
+  return {
+    caCn: t.match(/subject=.*?CN\s*=\s*([^,\n/]+)/)?.[1]?.trim() ?? '',
+    caKeyAlgo: /id-ecPublicKey/.test(t) ? 'ECDSA' : /rsaEncryption/.test(t) ? 'RSA' : /ED25519/i.test(t) ? 'Ed25519' : '',
+    caKeyBits: Number(t.match(/Public-Key:\s*\((\d+)\s*bit\)/)?.[1] ?? 0),
+  };
+}
+
 async function tls(cfg: AgentConfig): Promise<TlsInfo[]> {
   // Apache vhost list (name -> conf). httpd (AL/RHEL) or apache2ctl (Debian/Ubuntu).
   let s = await sudo(cfg, 'httpd', ['-S'], 15_000);
@@ -73,11 +89,13 @@ async function tls(cfg: AgentConfig): Promise<TlsInfo[]> {
     const pfs = /Server Temp Key/.test(hs.stdout) || /ECDHE|DHE/.test(cipher);
     const old = await run('openssl', ['s_client', '-connect', '127.0.0.1:443', '-servername', v.name, '-tls1'], 8000).catch(() => ({ ok: false, stdout: '' }));
     const tls10 = /BEGIN CERTIFICATE/.test(old.stdout);
+    const ca = await caKey(v.name);
     void proto; // SSLProtocol directive kept for future detail; the live handshake is authoritative
     out.push({
       vhost: v.name, certCn: cert.certCn ?? '', san: cert.san, keyAlgo: cert.keyAlgo ?? '', keyBits: cert.keyBits ?? 0,
       sigAlgo: cert.sigAlgo ?? '', notBefore: cert.notBefore, notAfter: cert.notAfter,
       protocols: tls10 ? ['TLS1.0', 'TLS1.2', 'TLS1.3'] : ['TLS1.2', 'TLS1.3'], pfs, cipher, hsts, certFp: cert.certFp,
+      caCn: ca.caCn, caKeyAlgo: ca.caKeyAlgo, caKeyBits: ca.caKeyBits,
     });
   }
   return out;

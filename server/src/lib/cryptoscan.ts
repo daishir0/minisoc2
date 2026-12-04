@@ -25,13 +25,14 @@ export function gradeTls(t: TlsInfo): string {
   return 'A';
 }
 
-interface Row { host_id: string; name: string; kind: string; vhost: string; cert_cn: string; key_algo: string; key_bits: number; sig_algo: string; not_after: Date | null; protocols: string[]; cert_fp: string }
+interface Row { host_id: string; name: string; kind: string; vhost: string; cert_cn: string; key_algo: string; key_bits: number; sig_algo: string; not_after: Date | null; protocols: string[]; cert_fp: string; ca_cn: string; ca_key_algo: string; ca_key_bits: number }
+const isEcP256 = (algo: string, bits: number) => /ec(dsa)?/i.test(algo) && bits === 256;
 
 export async function scanCrypto(): Promise<number> {
   const today = new Date().toISOString().slice(0, 10);
   const warnDays = Math.max(1, (await getPolicy()).certExpiryDays || 7); // 失効まで何日以内で警告（設定可能）
   const rows = await q<Row>(
-    `SELECT hc.host_id, h.name, hc.kind, hc.vhost, hc.cert_cn, hc.key_algo, hc.key_bits, hc.sig_algo, hc.not_after, hc.protocols, hc.cert_fp
+    `SELECT hc.host_id, h.name, hc.kind, hc.vhost, hc.cert_cn, hc.key_algo, hc.key_bits, hc.sig_algo, hc.not_after, hc.protocols, hc.cert_fp, hc.ca_cn, hc.ca_key_algo, hc.ca_key_bits
      FROM host_crypto hc JOIN hosts h ON h.id=hc.host_id WHERE NOT h.disabled`);
   let n = 0;
   const fire = async (r: Row, key: string, rule: string, sev: 'critical' | 'high' | 'medium' | 'low', title: string, detail: string) => {
@@ -54,6 +55,8 @@ export async function scanCrypto(): Promise<number> {
       if (isRsaWeak(r.key_algo, r.key_bits)) await fire(r, ckey, 'weak-key', 'critical', `弱い証明書鍵（${r.key_algo} ${r.key_bits}bit）：${r.cert_cn || r.vhost}`, `${label}：${r.key_algo} ${r.key_bits}bit は危険。再発行（ECDSA/RSA-3072+）を。`);
       else if (isDsa(r.key_algo)) await fire(r, ckey, 'dsa', 'critical', `非推奨アルゴリズム（DSA）：${r.cert_cn || r.vhost}`, `${label}：DSA は非推奨。`);
       if (isSha1(r.sig_algo)) await fire(r, ckey, 'sha1', 'high', `SHA-1署名証明書：${r.cert_cn || r.vhost}`, `${label}：署名 ${r.sig_algo}。再発行してください。`);
+      // Chrome stops trusting certs chaining to an ECDSA P-256 CA from 2027-03-15 → full-page interstitial.
+      if (isEcP256(r.ca_key_algo, r.ca_key_bits)) await fire(r, ckey, 'p256ca', 'high', `P-256 CA に連鎖（Chrome 2027-03）：${r.cert_cn || r.vhost}`, `${label}：発行CA「${r.ca_cn || '不明'}」の鍵が ECDSA P-256。Chrome は 2027-03-15 以降このチェーンを信頼停止（全画面警告）。2027-03 までに P-256 以外のCAの証明書へ再発行してください。`);
       if (r.not_after) {
         const days = Math.floor((Date.parse(String(r.not_after)) - Date.now()) / 86400_000);
         // Expired is always critical; within the configurable window (default 7 days) warn (high). No alert

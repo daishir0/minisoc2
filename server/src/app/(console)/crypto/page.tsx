@@ -16,6 +16,7 @@ interface Raw {
   not_before: Date | null; not_after: Date | null;
   protocols: string[]; pfs: boolean; cipher: string; hsts: boolean;
   cert_fp: string; grade: string; scanned_at: Date;
+  ca_cn: string; ca_key_algo: string; ca_key_bits: number;
 }
 
 export default async function CryptoPage() {
@@ -23,7 +24,8 @@ export default async function CryptoPage() {
     `SELECT hc.host_id, h.name AS host,
        COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END, '') AS address,
        hc.kind, hc.vhost, hc.cert_cn, hc.san, hc.key_algo, hc.key_bits, hc.sig_algo,
-       hc.not_before, hc.not_after, hc.protocols, hc.pfs, hc.cipher, hc.hsts, hc.cert_fp, hc.grade, hc.scanned_at
+       hc.not_before, hc.not_after, hc.protocols, hc.pfs, hc.cipher, hc.hsts, hc.cert_fp, hc.grade, hc.scanned_at,
+       hc.ca_cn, hc.ca_key_algo, hc.ca_key_bits
      FROM host_crypto hc JOIN hosts h ON h.id=hc.host_id
      LEFT JOIN pull_targets pt ON pt.host_id=h.id
      WHERE NOT h.disabled
@@ -46,6 +48,7 @@ export default async function CryptoPage() {
         notAfter: r.not_after ? new Date(r.not_after).toISOString() : null, expiryDays: days(r.not_after),
         protocols: r.protocols, pfs: r.pfs, hsts: r.hsts, cipher: r.cipher,
         grade: r.grade, scannedAt: new Date(r.scanned_at).toISOString(), members: [],
+        caCn: r.ca_cn, caKeyAlgo: r.ca_key_algo, caKeyBits: r.ca_key_bits,
       };
       tlsMap.set(certKey, g);
     }

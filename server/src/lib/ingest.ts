@@ -270,10 +270,11 @@ export async function ingestReport(host: HostRow, r: Report): Promise<{ packages
       }
       for (const t of (r.crypto.tls ?? []).slice(0, 200)) {
         await c.query(
-          `INSERT INTO host_crypto(host_id, kind, vhost, cert_cn, san, key_algo, key_bits, sig_algo, not_before, not_after, protocols, pfs, cipher, hsts, cert_fp, grade, scanned_at)
-           VALUES ($1,'tls',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (host_id,kind,vhost) DO NOTHING`,
+          `INSERT INTO host_crypto(host_id, kind, vhost, cert_cn, san, key_algo, key_bits, sig_algo, not_before, not_after, protocols, pfs, cipher, hsts, cert_fp, grade, scanned_at, ca_cn, ca_key_algo, ca_key_bits)
+           VALUES ($1,'tls',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (host_id,kind,vhost) DO NOTHING`,
           [host.id, t.vhost.slice(0, 200), (t.certCn ?? '').slice(0, 200), (t.san ?? []).slice(0, 50), t.keyAlgo ?? '', t.keyBits ?? 0, (t.sigAlgo ?? '').slice(0, 60),
-            t.notBefore ?? null, t.notAfter ?? null, t.protocols ?? [], !!t.pfs, (t.cipher ?? '').slice(0, 80), !!t.hsts, (t.certFp ?? '').slice(0, 64), gradeTls(t), now]);
+            t.notBefore ?? null, t.notAfter ?? null, t.protocols ?? [], !!t.pfs, (t.cipher ?? '').slice(0, 80), !!t.hsts, (t.certFp ?? '').slice(0, 64), gradeTls(t), now,
+            (t.caCn ?? '').slice(0, 200), (t.caKeyAlgo ?? '').slice(0, 20), t.caKeyBits ?? 0]);
       }
     }
     // Process snapshot: one row per running process at this scan, kept as a short time series.

@@ -90,6 +90,7 @@ export interface TlsInfo {
   keyAlgo: string; keyBits: number; sigAlgo: string;
   notBefore?: string; notAfter?: string;
   protocols: string[]; pfs: boolean; cipher: string; hsts: boolean; certFp?: string;
+  caCn?: string; caKeyAlgo?: string; caKeyBits?: number; // issuing CA (chain) key — for Chrome 2027 P-256-CA check
 }
 export interface CryptoInfo { ssh: SshKeyInfo[]; tls: TlsInfo[] }
 

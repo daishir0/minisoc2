@@ -19,6 +19,7 @@ export interface TlsCertRow {
   protocols: string[]; pfs: boolean; hsts: boolean; cipher: string;
   grade: string;
   scannedAt: string;
+  caCn: string; caKeyAlgo: string; caKeyBits: number;
   members: { vhost: string; protocols: string[]; cipher: string; hsts: boolean }[];
 }
 export interface SshKeyRow {
@@ -41,6 +42,8 @@ function Th({ label, help, className = '' }: { label: string; help: string; clas
 }
 const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '—');
 const hasOldProto = (p: string[]) => p.some((x) => /TLS1\.?[01]|SSLv/i.test(x));
+const isEcP256 = (algo: string, bits: number) => /ec(dsa)?/i.test(algo) && bits === 256;
+const isEd = (algo: string) => /ed25519/i.test(algo);
 
 function Expiry({ days, date }: { days: number | null; date: string | null }) {
   if (days == null) return <span className="text-muted">—</span>;
@@ -56,7 +59,7 @@ export function CryptoTable({ tls, ssh }: { tls: TlsCertRow[]; ssh: SshKeyRow[] 
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [show, setShow] = useState(false);
 
-  const tlsAttn = (r: TlsCertRow) => r.grade === 'F' || r.grade === 'C' || (r.expiryDays != null && r.expiryDays <= 30) || hasOldProto(r.protocols);
+  const tlsAttn = (r: TlsCertRow) => r.grade === "F" || r.grade === "C" || (r.expiryDays != null && r.expiryDays <= 30) || hasOldProto(r.protocols) || isEcP256(r.caKeyAlgo, r.caKeyBits);
   const sshAttn = (r: SshKeyRow) => r.grade !== 'A' && r.grade !== '';
 
   const tlsRows = useMemo(() => {
@@ -118,14 +121,18 @@ export function CryptoTable({ tls, ssh }: { tls: TlsCertRow[]; ssh: SshKeyRow[] 
         <h3 className="mb-1 text-sm font-semibold">TLS証明書 <span className="text-xs font-normal text-muted">（{tlsRows.length}件・証明書単位。ワイルドカードは1行にまとめ、▸で対象ドメインを展開）</span></h3>
         {tlsRows.length === 0 ? <p className="text-sm text-muted">該当なし。</p> : (
           <div className="overflow-x-auto rounded-lg border border-line">
-            <table className="w-full min-w-[720px] text-xs">
+            <table className="w-full min-w-[1000px] text-xs">
               <thead className="border-b border-line bg-panel text-muted">
                 <tr>
                   <th className="w-8 px-2 py-1.5"></th>
                   <Th label="グレード" help="証明書の総合評価。A=問題なし、C=旧プロトコル/SHA-1署名など要改善、F=弱鍵・失効など危険。" />
                   <Th label="証明書 (CN)" help="証明書のコモンネーム。ワイルドカード(*.example.com)は複数ドメインを1枚で担います。" />
                   <Th label="ホスト" help="この証明書を提供しているサーバー(minisoc2の管理ホスト)。" />
-                  <Th label="鍵" help="公開鍵のアルゴリズムと強度。RSAは2048bit以上必須(1024bit以下は危険)。ECDSA/Ed25519は短くても強い。" />
+                  <Th label="鍵" help="リーフ証明書の公開鍵のアルゴリズムと強度。RSAは2048bit以上必須(1024bit以下は危険)。ECDSA/Ed25519は短くても強い。" />
+                  <Th label="発行CA" help="この証明書を発行した中間CA。Chrome 2027-03の信頼停止はこのCAの鍵で決まります。" />
+                  <Th label="CA鍵" help="発行CAの鍵アルゴリズム/強度。ECDSA P-256 のCAはChromeが2027-03-15に信頼停止します。P-384やRSAは対象外。" />
+                  <Th label="Chrome 2027-03" help="発行CAがECDSA P-256なら🔴要再発行（2027-03-15以降Chromeが全画面警告）。それ以外は✅対象外。" />
+                  <Th label="PQC移行" help="リーフ鍵がECDSA P-256/Ed25519なら🟡移行候補（将来のPQC/量子対策で推奨。ブロックではない）。RSA-2048/3072・P-384以上は—。" />
                   <Th label="署名" help="証明書の署名アルゴリズム。SHA-256以上が必須。SHA-1/MD5は危険。" />
                   <Th label="プロトコル" help="有効なTLSバージョン。TLS1.2/1.3のみが安全。TLS1.0/1.1・SSLv3は脆弱(POODLE/BEAST)。" />
                   <Th label="PFS" help="前方秘匿性(ECDHE)。ありなら将来鍵が漏れても過去通信は復号されません。" />
@@ -152,6 +159,10 @@ export function CryptoTable({ tls, ssh }: { tls: TlsCertRow[]; ssh: SshKeyRow[] 
                         </td>
                         <td className="px-2 py-1.5 align-top"><Masked kind="host">{r.host}</Masked></td>
                         <td className="px-2 py-1.5 align-top whitespace-nowrap">{r.keyAlgo} {r.keyBits || ''}</td>
+                        <td className="px-2 py-1.5 align-top whitespace-nowrap"><Masked kind="generic">{r.caCn || '—'}</Masked></td>
+                        <td className="px-2 py-1.5 align-top whitespace-nowrap"><span className={isEcP256(r.caKeyAlgo, r.caKeyBits) ? 'text-red-600 font-semibold' : ''}>{r.caKeyAlgo ? `${r.caKeyAlgo} ${r.caKeyBits || ''}` : '—'}</span></td>
+                        <td className="px-2 py-1.5 align-top whitespace-nowrap">{!r.caKeyAlgo ? <span className="text-muted">—</span> : isEcP256(r.caKeyAlgo, r.caKeyBits) ? <span className="rounded bg-red-100 px-1 text-[10px] text-red-700 dark:bg-red-950 dark:text-red-200" title="2027-03-15以降Chromeが全画面警告。P-256以外のCAへ再発行を">🔴 要再発行</span> : <span className="rounded bg-emerald-100 px-1 text-[10px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">✅ 対象外</span>}</td>
+                        <td className="px-2 py-1.5 align-top whitespace-nowrap">{isEcP256(r.keyAlgo, r.keyBits) || isEd(r.keyAlgo) ? <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-200" title="将来のPQC/量子対策で移行推奨（ブロックではない）">🟡 候補</span> : <span className="text-muted">—</span>}</td>
                         <td className="px-2 py-1.5 align-top whitespace-nowrap">{r.sigAlgo || '—'}</td>
                         <td className="px-2 py-1.5 align-top whitespace-nowrap">
                           <span className={hasOldProto(r.protocols) ? 'text-amber-600 font-semibold' : ''}>{r.protocols.join(', ') || '—'}</span>
@@ -164,7 +175,7 @@ export function CryptoTable({ tls, ssh }: { tls: TlsCertRow[]; ssh: SshKeyRow[] 
                       {isOpen && (
                         <tr className="border-b border-line/60 bg-bg">
                           <td></td>
-                          <td colSpan={10} className="px-3 py-2">
+                          <td colSpan={14} className="px-3 py-2">
                             <div className="text-[11px] text-muted mb-1">この証明書が提供するドメイン（{r.domains.length}）</div>
                             <div className="flex flex-wrap gap-1.5">
                               {r.domains.map((d) => <span key={d} className="rounded bg-panel px-1.5 py-0.5 text-[11px]"><Masked kind="domain">{d}</Masked></span>)}
