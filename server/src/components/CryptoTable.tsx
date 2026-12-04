@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState } from 'react';
 import { CopyBlock } from '@/components/CopyBlock';
-import { Masked } from '@/components/Mask';
+import { Masked, useMask } from '@/components/Mask';
 import { tlsPrompt, type CryptoPromptTls, type CryptoPromptSsh } from '@/lib/tlsprompt';
 
 // 資産 ▸ 暗号/鍵. One table of TLS certificates (grouped per certificate — a wildcard shared by N vhosts is
@@ -93,6 +93,29 @@ export function CryptoTable({ tls, ssh }: { tls: TlsCertRow[]; ssh: SshKeyRow[] 
     return [...by.values()];
   }, [tlsRows, sshRows, sel]);
 
+  // Markdown export of the two tables (the rows currently shown, honoring the 要対処 filter and sort).
+  const masked = useMask();
+  const [mdCopied, setMdCopied] = useState(false);
+  const esc = (s: string) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const chrome = (r: TlsCertRow) => (!r.caKeyAlgo ? '—' : isEcP256(r.caKeyAlgo, r.caKeyBits) ? '要再発行' : '対象外');
+  const pqc = (r: TlsCertRow) => (isEcP256(r.keyAlgo, r.keyBits) || isEd(r.keyAlgo) ? '候補' : '—');
+  const expiry = (r: TlsCertRow) => (r.expiryDays == null ? '—' : r.expiryDays < 0 ? `失効${-r.expiryDays}日前` : `あと${r.expiryDays}日`);
+  const buildMd = () => {
+    const t = ['## TLS証明書',
+      '| グレード | 証明書(CN) | ホスト | 鍵 | 発行CA | CA鍵 | Chrome2027 | PQC移行 | 署名 | プロトコル | PFS | HSTS | 有効期限 | 更新日時 |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      ...tlsRows.map((r) => `| ${r.grade || '—'} | ${esc(r.cn || r.domains[0] || '')}${r.domains.length > 1 ? ` (+${r.domains.length - 1})` : ''} | ${esc(r.host)} | ${esc(r.keyAlgo)} ${r.keyBits || ''} | ${esc(r.caCn || '—')} | ${r.caKeyAlgo ? `${esc(r.caKeyAlgo)} ${r.caKeyBits || ''}` : '—'} | ${chrome(r)} | ${pqc(r)} | ${esc(r.sigAlgo || '—')} | ${esc(r.protocols.join(', ') || '—')} | ${r.pfs ? '✓' : '—'} | ${r.hsts ? '✓' : '—'} | ${expiry(r)} | ${fmtDate(r.scannedAt)} |`)];
+    const s = ['', '## SSHホスト鍵',
+      '| グレード | ホスト | 鍵ファイル | アルゴリズム | ビット | 更新日時 |',
+      '|---|---|---|---|---|---|',
+      ...sshRows.map((r) => `| ${r.grade || '—'} | ${esc(r.host)} | ${esc(r.file)} | ${esc(r.algo || '—')} | ${r.bits || '—'} | ${fmtDate(r.scannedAt)} |`)];
+    return [...t, ...s].join('\n');
+  };
+  const copyMd = async () => {
+    if (masked) return;
+    try { await navigator.clipboard.writeText(buildMd()); setMdCopied(true); setTimeout(() => setMdCopied(false), 1500); } catch { /* clipboard blocked */ }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -114,6 +137,9 @@ export function CryptoTable({ tls, ssh }: { tls: TlsCertRow[]; ssh: SshKeyRow[] 
           {show ? '閉じる' : `📋 選択した対象の点検プロンプトを生成（${sel.size}）`}
         </button>
         {show && groups.length > 1 && <span className="text-xs text-muted">※ 複数ホストはホストごとに分割（取り違え防止）</span>}
+        <button type="button" onClick={copyMd} disabled={masked} title={masked ? 'デモ用マスク中はコピーできません（解除してください）' : '表示中の全テーブルをMarkdownでコピー'} className="btn-ghost text-xs disabled:opacity-50">
+          {masked ? '🕶 マスク中（コピー不可）' : mdCopied ? 'コピーしました' : '📋 全テーブルをMarkdownでコピー'}
+        </button>
       </div>
 
       {/* --- TLS certificates --- */}
