@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { collect } from './collect/index.js';
 import { collectLogs } from './collect/logs.js';
 import { DEFAULT_AIDE_PATHS, DEFAULT_LOG_FILES, DEFAULT_SKIP_DIRS, loadConfig, minisoc2Home, saveConfig, type AgentConfig } from './config.js';
-import { ensureCheckin, nodeBinary, scheduleInstall, scheduleIntervalHours, scheduleRemove, scheduleShow } from './schedule.js';
+import { ensureCheckin, ensureWait, nodeBinary, scheduleInstall, scheduleIntervalHours, scheduleRemove, scheduleShow } from './schedule.js';
 import { checkForUpdate, execBuild, pickBuild, type UpdateResult } from './update.js';
 import type { LogBatch, LogEntry } from './types.js';
 import { errMsg } from './util.js';
@@ -187,6 +187,9 @@ async function runOnce(opts: Record<string, string | boolean>) {
   logs.commit();
   // self-heal: ensure the frequent check-in cron exists (hosts updated from an older build get it)
   await ensureCheckin(join(minisoc2Home(), 'minisoc2.mjs'));
+  // self-heal: keep exactly one resident `wait` control channel (start one if none; a fresh wait retires
+  // any old-version duplicate). No-op if one is already running.
+  ensureWait(VERSION);
 }
 
 // Uploads in chunks; throws on the first failure so the caller does not commit log positions.

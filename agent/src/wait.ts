@@ -7,6 +7,7 @@ import WebSocket from 'ws';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { loadConfig, saveConfig, minisoc2Home, type AgentConfig } from './config.js';
+import { killOtherWaits, writeWaitState } from './schedule.js';
 
 // Only REDUCTIVE / safe fields may be set by a server-pushed config: they can narrow or disable
 // collection but can never make the agent read a new file or send file *contents*. The fields that
@@ -38,6 +39,8 @@ function wsUrl(server: string): string {
 export async function waitLoop(cfg: AgentConfig, version: string): Promise<void> {
   const url = wsUrl(cfg.server);
   const self = join(minisoc2Home(), 'minisoc2.mjs');
+  killOtherWaits(); // we are the fresh control channel → retire any previous/old-version `wait`
+  writeWaitState(version); // record pid+version so `run` can detect an outdated resident wait
   let stopped = false;
   let attempt = 0;
   let collecting = false;

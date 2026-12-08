@@ -1,6 +1,6 @@
 // Register periodic runs with the OS scheduler: crontab (Linux).
-import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { minisoc2Home } from './config.js';
 import { run } from './util.js';
@@ -8,6 +8,60 @@ import { run } from './util.js';
 const MARK = '# minisoc2-agent';
 const CHECKIN_MARK = '# minisoc2-agent-checkin';
 const CHECKIN_MIN = 5; // lightweight check-in cadence (minutes) for on-demand collection
+
+// --- resident `wait` singleton -----------------------------------------------------------------------
+// The control-channel (`wait`) is meant to be a single resident process. A self-update used to leave the
+// old-version `wait` running alongside the new one (wasted memory). These keep exactly one alive.
+
+// PIDs of OTHER `minisoc2.mjs wait` processes for THIS install (any version), excluding our own PID.
+function otherWaitPids(): number[] {
+  const r = spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' });
+  if (r.status !== 0 || !r.stdout) return [];
+  const home = minisoc2Home();
+  const out: number[] = [];
+  for (const line of r.stdout.split('\n')) {
+    const m = line.trim().match(/^(\d+)\s+(.*)$/);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    if (pid === process.pid) continue;
+    const args = m[2];
+    // our agent's wait: references this install's home (dispatcher or a versioned copy) and ends in `wait`
+    if (args.includes(home) && /minisoc2\.mjs"?\s+wait\b/.test(args)) out.push(pid);
+  }
+  return out;
+}
+
+// Kill any other `wait` processes (called when a fresh `wait` starts → collapses duplicates to one).
+export function killOtherWaits(): void {
+  for (const pid of otherWaitPids()) { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
+}
+
+// The resident `wait` records its pid+version here so `run` can tell whether the running control channel is
+// the CURRENT version (a resident `wait` never self-updates, so after an upgrade it must be restarted).
+function waitStatePath(): string { return join(minisoc2Home(), 'wait.json'); }
+export function writeWaitState(version: string): void {
+  try { writeFileSync(waitStatePath(), JSON.stringify({ pid: process.pid, version }) + '\n', { mode: 0o600 }); } catch { /* ignore */ }
+}
+function readWaitState(): { pid: number; version: string } | null {
+  try { return JSON.parse(readFileSync(waitStatePath(), 'utf8')); } catch { return null; }
+}
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+// Ensure exactly one CURRENT-version `wait` is running. Called from each `run` (which runs the current
+// version after self-update). If the resident wait is missing or an old version, retire all waits and start
+// a fresh one from the dispatcher (its own startup kills any straggler). Self-heals the control channel
+// without a separate daemon — and cleans up the old-version `wait` left behind by a self-update.
+export function ensureWait(version: string): void {
+  const st = readWaitState();
+  if (st && st.version === version && alive(st.pid)) return; // current wait already resident
+  const self = join(minisoc2Home(), 'minisoc2.mjs');
+  if (!existsSync(self)) return;
+  killOtherWaits(); // retire stale / old-version control channels
+  try {
+    const child = spawn(nodeBinary(), [self, 'wait'], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch { /* best-effort */ }
+}
 
 // Prefer a stable "node" on PATH that points at the running binary (e.g. /usr/bin/node rather than
 // /usr/bin/node-24) so the schedule survives Node.js upgrades.
