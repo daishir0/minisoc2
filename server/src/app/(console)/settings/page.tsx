@@ -108,6 +108,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <Field label="既定の許可接続元IP（全ホスト共通）" hint="エージェント/SSHの接続を許可するIP・CIDR（例 203.0.113.0/24）。改行かカンマ区切り。空欄なら制限なし。ホストごとに個別設定した場合はそちらが優先されます。"><textarea name="defaultAllowedIps" rows={2} className="input font-mono" defaultValue={(p.defaultAllowedIps ?? []).join('\n')} placeholder="203.0.113.0/24&#10;2001:db8::/32" /></Field>
           <Field label="ディスク使用率の上限（%）" hint="超えると生ログの保存を一時停止します（ルール判定と集計は続けます）。"><input name="diskGuardPercent" type="number" className="input" defaultValue={p.diskGuardPercent} /></Field>
           <Field label="証明書 期限警告（日）" hint="TLS証明書が失効まで何日以内になったら警告（高）を出すか。既定7日。失効済みは常に緊急。この日数より前には出しません。"><input name="certExpiryDays" type="number" min={1} max={365} className="input" defaultValue={p.certExpiryDays ?? 7} /></Field>
+          <Field label="改ざん検知：1回の最大ファイル数（プル型ホスト用）" hint="プル型（SSH読み取り専用）ホストの改ざん検知で、1回の収集にハッシュ化する上限ファイル数。既定8000。監視対象がこれを超えると一部が未収集になるため、超過時は通知します（上限引き上げ、または除外パスの見直しで対応）。※ 通常（エージェント）型には適用されません。"><input name="aideFileMax" type="number" min={100} max={200000} className="input" defaultValue={p.aideFileMax ?? 8000} /></Field>
           <button className="btn">保存</button>
         </ActionForm>
       </Card>

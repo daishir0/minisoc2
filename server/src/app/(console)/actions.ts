@@ -87,6 +87,7 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
     webReqFloor: cur.webReqFloor, web4xxFloor: cur.web4xxFloor, web5xxFloor: cur.web5xxFloor,
     webSpikeMult: cur.webSpikeMult, webTransferMB: cur.webTransferMB, fail2banBanFloor: cur.fail2banBanFloor,
     certExpiryDays: num('certExpiryDays', 1, 365, cur.certExpiryDays ?? 7),
+    aideFileMax: num('aideFileMax', 100, 200000, cur.aideFileMax ?? 8000),
   };
   await setSetting('policy', next);
   revalidatePath('/settings');

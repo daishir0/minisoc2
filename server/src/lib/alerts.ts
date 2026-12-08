@@ -7,7 +7,7 @@ import { CVE_SELECT, CVE_JOIN, cveScore, cveSort, groupByCve, type CveRow } from
 const nul = (x: string) => x.replace(/\u0000/g, '|'); // Postgres text rejects NUL
 
 export interface NewAlert {
-  kind: 'vuln' | 'kev' | 'watch' | 'stale' | 'feed' | 'baseline' | 'agent' | 'state' | 'log' | 'disk' | 'proc' | 'crypto' | 'netconn' | 'incident';
+  kind: 'vuln' | 'kev' | 'watch' | 'stale' | 'feed' | 'baseline' | 'agent' | 'state' | 'log' | 'disk' | 'proc' | 'crypto' | 'netconn' | 'incident' | 'scan';
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
   hostId?: string | null;
   title: string;
@@ -90,7 +90,7 @@ function urgentWording(host: string, kind: string): { reason: string; sentence: 
     default: return { reason: `${host} で要確認の事象`, sentence: `${host} で要確認の事象が発生しました。`, actsOnHost: false };
   }
 }
-const KIND_LABEL: Record<string, string> = { state: 'ホスト状態の変化', log: 'ログ脅威', stale: '報告停止', disk: 'ディスク逼迫', agent: 'エージェント異常', baseline: '基準線', feed: '脅威フィード', proc: '不審なプロセス', crypto: '暗号/証明書', netconn: '不審な通信先', incident: '相関インシデント' };
+const KIND_LABEL: Record<string, string> = { state: 'ホスト状態の変化', log: 'ログ脅威', stale: '報告停止', disk: 'ディスク逼迫', agent: 'エージェント異常', baseline: '基準線', feed: '脅威フィード', proc: '不審なプロセス', crypto: '暗号/証明書', netconn: '不審な通信先', incident: '相関インシデント', scan: '収集カバレッジ' };
 
 export type VulnRow = CveRow & { host_id: string; host: string };
 

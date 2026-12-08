@@ -10,6 +10,8 @@ import { q, q1 } from './db';
 import { decrypt } from './secrets';
 import { ingestReport, type HostRow } from './ingest';
 import { ingestLogs } from './logs';
+import { getPolicy } from './settings';
+import { raiseAlert } from './alerts';
 import type { LogEntry, Pkg, ProcInfo, Report } from './payload';
 
 export interface PullTarget {
@@ -39,9 +41,9 @@ const FILE_MAX = 4 * 1024 * 1024;  // bytes per lockfile
 const LOG_CHUNK = 8 * 1024 * 1024; // bytes read per log file per poll
 const LOG_AGE_DAYS = 3;            // only read logs modified within this many days (shared hosts keep a year of dailies)
 const LOG_BUDGET = 32 * 1024 * 1024; // total decompressed log bytes per poll
-const AIDE_FILE_MAX = 8000;        // max files hashed for the integrity scan per poll
+const AIDE_FILE_MAX_DEFAULT = 8000; // fallback max files hashed for the integrity scan per poll
 
-function buildScript(t: PullTarget): string {
+function buildScript(t: PullTarget, aideCap: number = AIDE_FILE_MAX_DEFAULT): string {
   const scan = t.scan_paths.filter(safePath);
   const logs = t.log_globs.filter(safePath);
   const findLocks = scan.length
@@ -58,7 +60,7 @@ function buildScript(t: PullTarget): string {
   const logBlocks = logs.map((g) => `for f in ${g}; do [ -f "$f" ] || continue; sz=$(_sz "$f"); age=$(( (NOW - $(_mt "$f")) / 86400 )); [ "$age" -gt ${LOG_AGE_DAYS} ] && continue; prev=$(getoff "$f"); printf '@@LOG %s %s@@\\n' "$f" "$sz"; if [ "$TOT" -lt ${LOG_BUDGET} ]; then case "$f" in *.gz) if [ "$prev" -eq 0 ] && [ "$sz" -gt 0 ]; then zcat "$f" 2>/dev/null | head -c ${LOG_CHUNK} | _b64; TOT=$((TOT+sz)); fi ;; *) if [ "$sz" -lt "$prev" ]; then prev=0; fi; if [ "$sz" -gt "$prev" ]; then tail -c +$((prev+1)) "$f" 2>/dev/null | head -c ${LOG_CHUNK} | _b64; TOT=$((TOT+sz-prev)); fi ;; esac; fi; printf '\\n@@ENDLOG@@\\n'; done`).join('\n');
   const offs = Object.entries(t.log_state).filter(([p]) => safePath(p)).map(([p, n]) => `${p}\t${n}`).join('\n');
   // AIDE-style integrity: hash files under the configured directories (read-only), pruning excludes
-  // and dependency dirs. Bounded by AIDE_FILE_MAX to keep a poll cheap.
+  // and dependency dirs. Bounded by aideCap to keep a poll cheap.
   const aidePaths = t.aide_paths.filter(safePath);
   const aideExcl = t.aide_excludes.filter(safePath);
   // safePath forbids quotes/spaces/shell metachars (only [A-Za-z0-9._/*~-]), so single-quoting the
@@ -68,8 +70,12 @@ function buildScript(t: PullTarget): string {
   const q1 = (s: string) => `'${s}'`;
   const prune = ['-name node_modules', '-name .git', '-name vendor',
     ...aideExcl.flatMap((e) => [`-path ${q1(e)}`, `-path ${q1(e + '/*')}`])].join(' -o ');
+  // One pass: awk forwards the first `aideCap` matches to be hashed and, at END, emits the TOTAL number
+  // of matching files as @@AIDETOTAL <total> <cap>@@. The while loop hashes each path but passes the
+  // marker line through untouched, so the server can tell when the scan was truncated (total > cap) and
+  // notify. File paths never start with "@@AIDETOTAL ", so the guard is unambiguous.
   const findAide = aidePaths.length
-    ? `find ${aidePaths.join(' ')} \\( ${prune} \\) -prune -o -type f -print 2>/dev/null | head -n ${AIDE_FILE_MAX} | while read -r f; do printf '%s %s\\n' "$(_shaf "$f")" "$f"; done`
+    ? `find ${aidePaths.join(' ')} \\( ${prune} \\) -prune -o -type f -print 2>/dev/null | awk -v max=${aideCap} 'NR<=max{print} END{print "@@AIDETOTAL " NR " " max "@@"}' | while read -r f; do case "$f" in "@@AIDETOTAL "*) printf '%s\\n' "$f"; continue;; esac; printf '%s %s\\n' "$(_shaf "$f")" "$f"; done`
     : 'true';
   return `#!/bin/sh
 set -u
@@ -314,7 +320,9 @@ export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ o
   const host = await q1<HostRow>('SELECT id, name, hostname, baseline_done, disabled, state, system_roots, allowed_ips FROM hosts WHERE id=$1', [hostId]);
   if (!t || !host) { step({ step: 'prepare', status: 'error', detail: 'ホストが見つかりません' }); return { ok: false, error: 'not found' }; }
   step({ step: 'prepare', status: 'ok', detail: `${t.ssh_user}@${t.ssh_host}:${t.ssh_port}（${t.auth === 'key' ? 'PEM鍵' : 'パスワード'}認証）` });
-  const res = await runRemote(t, buildScript(t), 180_000, step);
+  const policy = await getPolicy();
+  const aideCap = policy.aideFileMax ?? 8000;
+  const res = await runRemote(t, buildScript(t, aideCap), 180_000, step);
   if (res.code !== 0 && !res.stdout.includes('@@DONE@@')) {
     const err = res.stderr || `ssh exit ${res.code}`;
     await q('UPDATE pull_targets SET last_poll_at=now(), last_error=$2 WHERE host_id=$1', [hostId, err]);
@@ -344,9 +352,25 @@ export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ o
   }
   // AIDE integrity file list = the SSH/cron hashes plus the configured directory scan (if any).
   const aideHashes: Record<string, string> = {};
+  let aideTotal = 0;
   for (const line of section(out, 'AIDEHASH').split('\n')) {
+    const tm = line.match(/^@@AIDETOTAL\s+(\d+)\s+(\d+)@@$/);
+    if (tm) { aideTotal = Number(tm[1]); continue; }
     const m = line.match(/^([0-9a-f]{64})\s+(.+)$/);
     if (m) aideHashes[m[2].trim()] = m[1];
+  }
+  // The scan hashed at most aideCap files; when the configured directories hold more, the integrity
+  // baseline only covers the first aideCap of them (an attacker could alter a file beyond the cap
+  // undetected). Surface it as a medium alert + a live-test warning so the operator can raise the cap
+  // in 設定 or narrow the watched directories. Dedupe per host+cap so it recurs only when the cap changes.
+  if (t.aide_paths.filter(safePath).length > 0 && aideTotal > aideCap) {
+    step({ step: 'parse', status: 'run', detail: `⚠ 改ざん検知の対象が上限 ${aideCap.toLocaleString()} 件を超えています（実際 ${aideTotal.toLocaleString()} 件）。上限までのみ監視中です。` });
+    await raiseAlert({
+      kind: 'scan', severity: 'medium', hostId,
+      title: `[${host.name}] 改ざん検知の対象ファイルが上限を超過（${aideTotal.toLocaleString()} 件 / 上限 ${aideCap.toLocaleString()} 件）`,
+      detail: `プル型ホスト ${host.name} の改ざん検知で、監視対象ディレクトリ配下に ${aideTotal.toLocaleString()} 件のファイルがありますが、1回の収集でハッシュする上限 ${aideCap.toLocaleString()} 件に達したため、上限を超えた分は監視できていません。設定画面の「改ざん検知：1回の最大ファイル数（プル型ホスト用）」を引き上げるか、監視ディレクトリ／除外設定を見直してください。`,
+      dedupeKey: `scan-aidecap:${hostId}:${aideCap}`,
+    });
   }
   const files = Object.entries({ ...fileHashes, ...aideHashes }).map(([p, h]) => ({ p, h, s: 0, m: 0 }));
   // A configured but empty/failed scan would look like mass deletion; treat a near-empty result as partial
