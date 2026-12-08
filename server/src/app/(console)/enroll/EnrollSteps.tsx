@@ -8,6 +8,8 @@ export function EnrollSteps({ publicUrl }: { publicUrl: string }) {
   const url = publicUrl || '<このサーバーのURL>';
   const push = `npx -y ${url}/agent/minisoc2-agent.tgz install \\\n  --server ${url} --token <ENROLL_TOKEN> \\\n  --scan /srv,/var/www,/home --every 1`;
   const keygen = `ssh-keygen -t ed25519 -f minisoc2_ro       # パスフレーズは任意\n# 生成された minisoc2_ro.pub を対象ホストの ~/.ssh/authorized_keys に追記`;
+  const nodeAl = `# Amazon Linux 2023（Node 18+ 同梱）\nsudo dnf install -y nodejs\nnode -v   # v18 以上を確認`;
+  const nodeUbuntu = `# Ubuntu / Debian（distroのnodejsが古い場合は NodeSource で 20系を）\ncurl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -\nsudo apt-get install -y nodejs\nnode -v   # v18 以上を確認`;
   return (
     <div className="mt-4 space-y-5 border-t border-line pt-4 text-sm">
       <h3 className="font-semibold">登録手順（コピペ可）</h3>
@@ -19,7 +21,14 @@ export function EnrollSteps({ publicUrl }: { publicUrl: string }) {
           <li>対象ホスト（<b>Node.js 18以上</b>）で次を実行。OS更新・待受ポート等まで見るには <b>root / sudo</b> で：</li>
         </ol>
         <div className="mt-2"><CopyBlock text={push} /></div>
-        <p className="mt-1 text-xs text-muted">これだけで cron 登録（定期収集＋チェックイン）と、起動ごとの署名付き自己更新まで自動設定されます。npmに繋げない場合は <a className="text-accent" href={`${url}/agent/minisoc2-agent.mjs`}>minisoc2-agent.mjs</a> を落として <code>node minisoc2-agent.mjs install …</code>。Node.jsが無ければ先に導入（AL2023 <code>sudo dnf install -y nodejs</code> ／ Ubuntu <code>sudo apt-get install -y nodejs</code>）。数分で一覧に出現。解除は <code>minisoc2-agent uninstall</code>。</p>
+        <p className="mt-1 text-xs text-muted">これだけで cron 登録（定期収集＋チェックイン）と、起動ごとの署名付き自己更新まで自動設定されます。npmに繋げない場合は <a className="text-accent" href={`${url}/agent/minisoc2-agent.mjs`}>minisoc2-agent.mjs</a> を落として <code>node minisoc2-agent.mjs install …</code>。数分で一覧に出現。解除は <code>minisoc2-agent uninstall</code>。</p>
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-accent">Node.js（18以上）が入っていない場合の導入</summary>
+          <div className="mt-2 space-y-2">
+            <CopyBlock text={nodeAl} />
+            <CopyBlock text={nodeUbuntu} />
+          </div>
+        </details>
       </div>
 
       <div>
