@@ -104,6 +104,7 @@ export async function addPullHost(_: Result, fd: FormData): Promise<Result> {
   const port = Math.min(65535, Math.max(1, Number(fd.get('sshPort') ?? 22) || 22));
   const auth = str('auth') === 'password' ? 'password' : 'key';
   const secret = String(fd.get('secret') ?? '');
+  const passphrase = auth === 'key' ? String(fd.get('passphrase') ?? '') : '';
   const lines = (k: string) => String(fd.get(k) ?? '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean).slice(0, 100);
   const scanPaths = lines('scanPaths');
   const logGlobs = lines('logGlobs');
@@ -112,9 +113,9 @@ export async function addPullHost(_: Result, fd: FormData): Promise<Result> {
   const id = randomUUID();
   await q("INSERT INTO hosts(id, name, hostname, token_hash, kind, platform, os_id) VALUES ($1,$2,$3,$4,'pull','linux','')", [id, name, sshHost, sha256hex(randomToken())]);
   await q(
-    `INSERT INTO pull_targets(host_id, ssh_host, ssh_port, ssh_user, auth, secret_enc, scan_paths, log_globs)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [id, sshHost, port, sshUser, auth, encryptPassword(secret), scanPaths, logGlobs],
+    `INSERT INTO pull_targets(host_id, ssh_host, ssh_port, ssh_user, auth, secret_enc, passphrase_enc, scan_paths, log_globs)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [id, sshHost, port, sshUser, auth, encryptPassword(secret), passphrase ? encryptPassword(passphrase) : '', scanPaths, logGlobs],
   );
   await opsEvent(`プル型ホスト「${name}」を登録（${sshUser}@${sshHost}）`, id);
   try {

@@ -2,7 +2,7 @@
 // One SSH call runs a read-only shell script; its delimited output is parsed into the same Report
 // shape push agents send, then fed through the normal ingest/match pipeline. Nothing is ever
 // written on the remote host and sudo is never used. Credentials are decrypted only in-process.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +19,7 @@ export interface PullTarget {
   ssh_user: string;
   auth: 'key' | 'password';
   secret_enc: string;
+  passphrase_enc?: string; // optional passphrase for an encrypted PEM key
   scan_paths: string[];
   log_globs: string[];
   log_state: Record<string, number>;
@@ -126,6 +127,10 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000): Promise<
     if (t.auth === 'key') {
       const key = join(dir, 'id');
       writeFileSync(key, decrypt(t.secret_enc).replace(/\s+$/, '') + '\n', { mode: 0o600 });
+      // Encrypted PEM: strip the passphrase to an ephemeral unencrypted copy so ssh can use it with
+      // BatchMode (no interactive prompt). The temp dir (incl. any .old backup) is deleted after the poll.
+      const pass = t.passphrase_enc ? decrypt(t.passphrase_enc) : '';
+      if (pass) spawnSync('ssh-keygen', ['-p', '-P', pass, '-N', '', '-f', key], { encoding: 'utf8' });
       args = [...opts, '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-i', key, `${t.ssh_user}@${t.ssh_host}`, 'sh', '-s'];
     } else {
       cmd = 'sshpass';
