@@ -18,17 +18,21 @@ const TOP = 8;
 const MODES: [ModeKey, string][] = [['total', '合計'], ['ratio', '平常比(当日/7日平均)'], ['wow', '前週比(今週/前週)']];
 const ratioColor = (r: number) => (r >= 3 ? '#dc2626' : r >= 2 ? '#d97706' : r >= 1 ? '#0e7c86' : '#64748b');
 
-export function LogExplorer({ hosts, ruleTitles, initialHost }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; initialHost?: string }) {
+export function LogExplorer({ hosts, ruleTitles, initialHost, initialCat }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; initialHost?: string; initialCat?: string }) {
   const masked = useMask();
   // Deep-linked to one host (from an alert mail): "host ranking / 平常比" degenerates to a single ~1.0× bar
-  // that reveals nothing. Open instead on the per-source volume TREND so the spike behind the alert is
-  // immediately visible (which log source jumped, and when). Normal browsing keeps the fleet ranking.
+  // that reveals nothing, and a 30-day all-source view buries today's event under older unrelated surges
+  // (e.g. a journal spike last week). Open instead on the per-source volume TREND over the last 7 DAYS so the
+  // spike behind the alert is the main line; a web-log alert also arrives with cat=web so only web access/
+  // error logs show (journal noise filtered out). Normal browsing keeps the 30-day fleet ranking.
+  const deep = !!initialHost;
   const [measure, setMeasure] = useState<MeasureKey>('logs');
-  const [dim, setDim] = useState<DimKey>(initialHost ? 'source' : 'host');
-  const [chart, setChart] = useState<ChartKey>(initialHost ? 'line' : 'bar');
-  const [range, setRange] = useState('30');
-  const [mode, setMode] = useState<ModeKey>(initialHost ? 'total' : 'ratio');
-  const [filters, setFilters] = useState<Record<string, string>>(initialHost ? { host: initialHost } : {});
+  const [dim, setDim] = useState<DimKey>(deep ? 'source' : 'host');
+  const [chart, setChart] = useState<ChartKey>(deep ? 'line' : 'bar');
+  const [range, setRange] = useState(deep ? '7' : '30');
+  const [mode, setMode] = useState<ModeKey>(deep ? 'total' : 'ratio');
+  const [filters, setFilters] = useState<Record<string, string>>(
+    deep ? { host: initialHost as string, ...(initialCat ? { cat: initialCat } : {}) } : {});
   const [data, setData] = useState<AggResp>({ days: [], rows: [] });
   const [dev, setDev] = useState<DevRow[]>([]);
   const [loading, setLoading] = useState(false);

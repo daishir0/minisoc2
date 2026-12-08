@@ -94,11 +94,17 @@ function urgentWording(host: string, kind: string): { reason: string; sentence: 
 // to the affected host (every page supports ?host=). The old links went to /hosts/{id} (host overview)
 // or / (home), where the specific event did not show — so the reader had to hunt for it. Host-level health
 // (stale/disk/agent) legitimately belongs on the host page; feed is host-independent (settings).
-function urgentLink(kind: string, hostId: string | null, url: string, rep?: { id: string; dedupe_key: string }): string {
+function urgentLink(kind: string, hostId: string | null, url: string, rep?: { id: string; dedupe_key: string; title: string }): string {
   // ?host= focuses the page on the affected host; &focus=<alertId> rings the just-notified row (AlertFocus).
   const q = hostId ? `?host=${hostId}${rep ? `&focus=${rep.id}` : ''}` : '';
   switch (kind) {
-    case 'log': return `${url}/logs${q}`;
+    // The explorer opens on this host's per-source trend (last 7 days, set client-side) so the spike is
+    // visible instead of being dwarfed by an older unrelated journal surge. A web-log alert also carries
+    // &cat=web so only the web access/error logs show — the journal noise is filtered out entirely.
+    case 'log': {
+      const web = !!rep && /web|access[_.]?log|error[_.]?log|_ssl_access|httpd|nginx|apache/i.test(rep.title);
+      return `${url}/logs${q}${web ? (q ? '&cat=web' : '?cat=web') : ''}`;
+    }
     case 'proc': return `${url}/processes${q}`;
     case 'netconn': return `${url}/netconn${q}`;
     case 'incident': return `${url}/incidents${q}`;

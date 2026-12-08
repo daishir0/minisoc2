@@ -63,7 +63,7 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
 
       {/* One BI panel: measure × dimension × chart, drill-down to the raw logs below */}
       <Card title="ログエクスプローラ">
-        <LogExplorer hosts={hostMap} ruleTitles={ruleTitleMap} initialHost={hostOk} />
+        <LogExplorer hosts={hostMap} ruleTitles={ruleTitleMap} initialHost={hostOk} initialCat={sp.cat} />
       </Card>
 
       {/* raw logs (client, in-place) */}
