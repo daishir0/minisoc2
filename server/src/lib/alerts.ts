@@ -90,6 +90,24 @@ function urgentWording(host: string, kind: string): { reason: string; sentence: 
     default: return { reason: `${host} で要確認の事象`, sentence: `${host} で要確認の事象が発生しました。`, actsOnHost: false };
   }
 }
+// Deep-link each urgent kind to the screen where the event is actually visible and actionable, filtered
+// to the affected host (every page supports ?host=). The old links went to /hosts/{id} (host overview)
+// or / (home), where the specific event did not show — so the reader had to hunt for it. Host-level health
+// (stale/disk/agent) legitimately belongs on the host page; feed is host-independent (settings).
+function urgentLink(kind: string, hostId: string | null, url: string): string {
+  const h = hostId ? `?host=${hostId}` : '';
+  switch (kind) {
+    case 'log': return `${url}/logs${h}`;
+    case 'proc': return `${url}/processes${h}`;
+    case 'netconn': return `${url}/netconn${h}`;
+    case 'incident': return `${url}/incidents${h}`;
+    case 'crypto': return `${url}/crypto${h}`;
+    case 'state': return `${url}/changes${h}`;
+    case 'baseline': case 'scan': return `${url}/integrity${h}`;
+    case 'feed': return `${url}/settings`;
+    default: return hostId ? `${url}/hosts/${hostId}` : `${url}/`; // stale/disk/agent: host overview is correct
+  }
+}
 const KIND_LABEL: Record<string, string> = { state: 'ホスト状態の変化', log: 'ログ脅威', stale: '報告停止', disk: 'ディスク逼迫', agent: 'エージェント異常', baseline: '基準線', feed: '脅威フィード', proc: '不審なプロセス', crypto: '暗号/証明書', netconn: '不審な通信先', incident: '相関インシデント', scan: '収集カバレッジ' };
 
 export type VulnRow = CveRow & { host_id: string; host: string };
@@ -117,7 +135,7 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
       const w = urgentWording(g.host, g.kind);
       const t = stripHost(g.items[g.items.length - 1].title);
       lines.push(`・${g.host}　${KIND_LABEL[g.kind] ?? g.kind}${g.items.length > 1 ? ` ×${g.items.length}` : ''}${t ? `：${t.length > 72 ? t.slice(0, 72) + '…' : t}` : ''}`);
-      lines.push(`   ▶ ${w.actsOnHost && g.host_id ? `${url}/hosts/${g.host_id}` : `${url}/`}`);
+      lines.push(`   ▶ ${urgentLink(g.kind, g.host_id, url)}`);
     }
     mails.push({ subject: `即時通知：要確認の事象 ${groupList.length}件`, body: lines.join('\n') });
   } else {
@@ -125,7 +143,8 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
       const w = urgentWording(g.host, g.kind);
       const t = stripHost(g.items[g.items.length - 1].title);
       const n = g.items.length;
-      const act = w.actsOnHost && g.host_id ? `▶ 今すぐ確認して対応 ${url}/hosts/${g.host_id}` : `▶ 詳細 ${url}/`;
+      const link = urgentLink(g.kind, g.host_id, url);
+      const act = g.host_id || g.kind === 'feed' ? `▶ 今すぐ確認して対応 ${link}` : `▶ 詳細 ${link}`;
       const body = [
         w.sentence,
         `内容：${KIND_LABEL[g.kind] ?? g.kind}${n > 1 ? ` ×${n}` : ''}${t ? `（${t.length > 100 ? t.slice(0, 100) + '…' : t}）` : ''}`,
