@@ -139,16 +139,21 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000): Promise<
         `${t.ssh_user}@${t.ssh_host}`, 'sh', '-s'];
     }
     const p = spawn(cmd, args, { env });
-    let stdout = '', stderr = '';
-    const killer = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
-    p.stdout.on('data', (d) => (stdout += d));
-    p.stderr.on('data', (d) => (stderr += d));
-    p.on('close', (code) => {
+    let stdout = '', stderr = '', settled = false;
+    const killer = setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* */ } }, timeoutMs);
+    const finish = (code: number, errExtra = '') => {
+      if (settled) return; settled = true;
       clearTimeout(killer);
       rmSync(dir, { recursive: true, force: true });
-      resolve({ code: code ?? 1, stdout, stderr: stderr.slice(0, 2000) });
-    });
-    p.stdin.end(script);
+      resolve({ code, stdout, stderr: (errExtra + stderr).slice(0, 2000) });
+    };
+    // A spawn failure (e.g. sshpass/ssh not installed → ENOENT) emits 'error', not 'close'. Without this the
+    // promise would never resolve and the connection test would hang forever (and throw uncaughtException).
+    p.on('error', (e) => finish(1, `${cmd} を起動できません（${(e as NodeJS.ErrnoException).code === 'ENOENT' ? `${cmd} が未インストールの可能性` : e.message}）。`));
+    p.stdout.on('data', (d) => (stdout += d));
+    p.stderr.on('data', (d) => (stderr += d));
+    p.on('close', (code) => finish(code ?? 1));
+    try { p.stdin.end(script); } catch { /* stdin may be gone if spawn failed */ }
   });
 }
 
