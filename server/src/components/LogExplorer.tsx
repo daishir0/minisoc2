@@ -18,14 +18,17 @@ const TOP = 8;
 const MODES: [ModeKey, string][] = [['total', '合計'], ['ratio', '平常比(当日/7日平均)'], ['wow', '前週比(今週/前週)']];
 const ratioColor = (r: number) => (r >= 3 ? '#dc2626' : r >= 2 ? '#d97706' : r >= 1 ? '#0e7c86' : '#64748b');
 
-export function LogExplorer({ hosts, ruleTitles }: { hosts: Record<string, string>; ruleTitles: Record<string, string> }) {
+export function LogExplorer({ hosts, ruleTitles, initialHost }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; initialHost?: string }) {
   const masked = useMask();
+  // Deep-linked to one host (from an alert mail): "host ranking / 平常比" degenerates to a single ~1.0× bar
+  // that reveals nothing. Open instead on the per-source volume TREND so the spike behind the alert is
+  // immediately visible (which log source jumped, and when). Normal browsing keeps the fleet ranking.
   const [measure, setMeasure] = useState<MeasureKey>('logs');
-  const [dim, setDim] = useState<DimKey>('host');
-  const [chart, setChart] = useState<ChartKey>('bar');
+  const [dim, setDim] = useState<DimKey>(initialHost ? 'source' : 'host');
+  const [chart, setChart] = useState<ChartKey>(initialHost ? 'line' : 'bar');
   const [range, setRange] = useState('30');
-  const [mode, setMode] = useState<ModeKey>('ratio');
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [mode, setMode] = useState<ModeKey>(initialHost ? 'total' : 'ratio');
+  const [filters, setFilters] = useState<Record<string, string>>(initialHost ? { host: initialHost } : {});
   const [data, setData] = useState<AggResp>({ days: [], rows: [] });
   const [dev, setDev] = useState<DevRow[]>([]);
   const [loading, setLoading] = useState(false);

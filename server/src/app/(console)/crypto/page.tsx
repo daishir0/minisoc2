@@ -1,5 +1,6 @@
 import { AssetTabs } from '@/components/AssetTabs';
 import { Card } from '@/components/ui';
+import { AlertFocus } from '@/components/AlertFocus';
 import { CryptoTable, type TlsCertRow, type SshKeyRow } from '@/components/CryptoTable';
 import { q } from '@/lib/db';
 
@@ -19,7 +20,9 @@ interface Raw {
   ca_cn: string; ca_key_algo: string; ca_key_bits: number;
 }
 
-export default async function CryptoPage() {
+export default async function CryptoPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
+  const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : undefined;
   const rows = await q<Raw>(
     `SELECT hc.host_id, h.name AS host,
        COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END, '') AS address,
@@ -28,8 +31,8 @@ export default async function CryptoPage() {
        hc.ca_cn, hc.ca_key_algo, hc.ca_key_bits
      FROM host_crypto hc JOIN hosts h ON h.id=hc.host_id
      LEFT JOIN pull_targets pt ON pt.host_id=h.id
-     WHERE NOT h.disabled
-     ORDER BY h.name, hc.vhost`);
+     WHERE NOT h.disabled ${hostOk ? 'AND hc.host_id=$1' : ''}
+     ORDER BY h.name, hc.vhost`, hostOk ? [hostOk] : []);
 
   const now = Date.now();
   const days = (d: Date | null) => (d ? Math.floor((new Date(d).getTime() - now) / 86400_000) : null);
@@ -67,6 +70,7 @@ export default async function CryptoPage() {
   return (
     <>
       <AssetTabs />
+      <AlertFocus hostId={hostOk} kinds={['crypto']} focus={sp.focus} />
       <Card title="暗号/鍵（TLS証明書・SSHホスト鍵）">
         {tls.length === 0 && ssh.length === 0
           ? <p className="text-sm text-muted">暗号/鍵の棚卸しはまだありません（エージェントの次回収集で表示されます。約1日ごとに更新）。</p>

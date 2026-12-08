@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { ExploreTabs } from '@/components/ExploreTabs';
+import { AlertFocus } from '@/components/AlertFocus';
 import { Masked, MaskFree } from '@/components/Mask';
 import { Card, ago } from '@/components/ui';
 import { q } from '@/lib/db';
@@ -65,8 +66,9 @@ function HostDiffList({ rows }: { rows: Row[] }) {
   );
 }
 
-export default async function IntegrityPage({ searchParams }: { searchParams: Promise<{ day?: string }> }) {
+export default async function IntegrityPage({ searchParams }: { searchParams: Promise<{ day?: string; host?: string; focus?: string }> }) {
   const sp = await searchParams;
+  const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : undefined;
   const hosts = await q<{ id: string; name: string; kind: string; baseline_at: Date | null; files: string; last_change: Date | null; important: boolean | null }>(
     `SELECT h.id, h.name, h.kind, h.file_baseline_at AS baseline_at,
        (SELECT count(*) FROM host_file_baseline b WHERE b.host_id=h.id) AS files,
@@ -125,6 +127,8 @@ export default async function IntegrityPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <ExploreTabs />
+      <AlertFocus hostId={hostOk} kinds={['state', 'scan', 'baseline']} focus={sp.focus} label="この通知の事象（ファイル改ざん・収集カバレッジ）" />
+
       <Card
         title={`要確認の重大なファイル変化・未確認 ${impRows.length}件`}
         right={impRows.length > 0 ? (

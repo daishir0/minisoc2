@@ -94,16 +94,21 @@ function urgentWording(host: string, kind: string): { reason: string; sentence: 
 // to the affected host (every page supports ?host=). The old links went to /hosts/{id} (host overview)
 // or / (home), where the specific event did not show — so the reader had to hunt for it. Host-level health
 // (stale/disk/agent) legitimately belongs on the host page; feed is host-independent (settings).
-function urgentLink(kind: string, hostId: string | null, url: string): string {
-  const h = hostId ? `?host=${hostId}` : '';
+function urgentLink(kind: string, hostId: string | null, url: string, rep?: { id: string; dedupe_key: string }): string {
+  // ?host= focuses the page on the affected host; &focus=<alertId> rings the just-notified row (AlertFocus).
+  const q = hostId ? `?host=${hostId}${rep ? `&focus=${rep.id}` : ''}` : '';
   switch (kind) {
-    case 'log': return `${url}/logs${h}`;
-    case 'proc': return `${url}/processes${h}`;
-    case 'netconn': return `${url}/netconn${h}`;
-    case 'incident': return `${url}/incidents${h}`;
-    case 'crypto': return `${url}/crypto${h}`;
-    case 'state': return `${url}/changes${h}`;
-    case 'baseline': case 'scan': return `${url}/integrity${h}`;
+    case 'log': return `${url}/logs${q}`;
+    case 'proc': return `${url}/processes${q}`;
+    case 'netconn': return `${url}/netconn${q}`;
+    case 'incident': return `${url}/incidents${q}`;
+    case 'crypto': return `${url}/crypto${q}`;
+    // kind 'state' is both host-state changes (ports/users → /changes) and file-integrity changes
+    // (file:* dedupe → /integrity). Route by the dedupe stem so each lands on the screen that shows it.
+    case 'state': return rep && /^file/.test(rep.dedupe_key)
+      ? `${url}/integrity${q}`
+      : `${url}/changes${hostId ? `${q}&imp=1` : ''}`;
+    case 'baseline': case 'scan': return `${url}/integrity${q}`;
     case 'feed': return `${url}/settings`;
     default: return hostId ? `${url}/hosts/${hostId}` : `${url}/`; // stale/disk/agent: host overview is correct
   }
@@ -135,7 +140,7 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
       const w = urgentWording(g.host, g.kind);
       const t = stripHost(g.items[g.items.length - 1].title);
       lines.push(`・${g.host}　${KIND_LABEL[g.kind] ?? g.kind}${g.items.length > 1 ? ` ×${g.items.length}` : ''}${t ? `：${t.length > 72 ? t.slice(0, 72) + '…' : t}` : ''}`);
-      lines.push(`   ▶ ${urgentLink(g.kind, g.host_id, url)}`);
+      lines.push(`   ▶ ${urgentLink(g.kind, g.host_id, url, g.items[g.items.length - 1])}`);
     }
     mails.push({ subject: `即時通知：要確認の事象 ${groupList.length}件`, body: lines.join('\n') });
   } else {
@@ -143,7 +148,7 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
       const w = urgentWording(g.host, g.kind);
       const t = stripHost(g.items[g.items.length - 1].title);
       const n = g.items.length;
-      const link = urgentLink(g.kind, g.host_id, url);
+      const link = urgentLink(g.kind, g.host_id, url, g.items[g.items.length - 1]);
       const act = g.host_id || g.kind === 'feed' ? `▶ 今すぐ確認して対応 ${link}` : `▶ 詳細 ${link}`;
       const body = [
         w.sentence,

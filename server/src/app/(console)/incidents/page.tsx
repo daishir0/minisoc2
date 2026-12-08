@@ -1,5 +1,6 @@
 import { ExploreTabs } from '@/components/ExploreTabs';
 import { Card, Sev, ago } from '@/components/ui';
+import { AlertFocus } from '@/components/AlertFocus';
 import { Masked } from '@/components/Mask';
 import { CopyBlock } from '@/components/CopyBlock';
 import { q } from '@/lib/db';
@@ -9,17 +10,20 @@ import { incidentPrompt } from '@/lib/incidentprompt';
 // READ-ONLY kill-chain investigation prompt, computed server-side from the component signals in its detail.
 export const dynamic = 'force-dynamic';
 
-export default async function IncidentsPage() {
+export default async function IncidentsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
+  const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : undefined;
   const rows = await q<{ id: string; host_id: string; host: string; address: string; title: string; detail: string; severity: string; created_at: Date }>(
     `SELECT a.id, a.host_id, h.name AS host,
        COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END, '') AS address,
        a.title, a.detail, a.severity, a.created_at
      FROM alerts a JOIN hosts h ON h.id=a.host_id LEFT JOIN pull_targets pt ON pt.host_id=h.id
-     WHERE a.kind='incident' AND a.status='open' ORDER BY a.created_at DESC LIMIT 100`);
+     WHERE a.kind='incident' AND a.status='open' ${hostOk ? 'AND a.host_id=$1' : ''} ORDER BY a.created_at DESC LIMIT 100`, hostOk ? [hostOk] : []);
 
   return (
     <>
       <ExploreTabs />
+      <AlertFocus hostId={hostOk} kinds={['incident']} focus={sp.focus} />
       <Card title="相関インシデント（キルチェーン）">
         <p className="mb-3 text-xs text-muted">短時間に複数の兆候（ログ脅威・初見バイナリ・不審な通信先・ファイル改ざん等）が連鎖したものを1件にまとめ、危険な組み合わせをスコアで昇格します。日次SOC分析（人の深掘り）とは別に、常時・自動で一次検知します。各インシデントに一括のREAD-ONLY調査プロンプトを用意しています。</p>
         {rows.length === 0 ? <p className="text-sm text-muted">現在、相関インシデントはありません。</p> : (

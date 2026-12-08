@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { ExploreTabs } from '@/components/ExploreTabs';
+import { AlertFocus } from '@/components/AlertFocus';
 import { Masked, MaskFree } from '@/components/Mask';
 import { Card } from '@/components/ui';
 import { q } from '@/lib/db';
@@ -59,6 +60,8 @@ export default async function ChangesPage({ searchParams }: { searchParams: Prom
   return (
     <>
       <ExploreTabs />
+      {/* host-state alerts (ports/users/etc) — file-integrity 'state' alerts live on /integrity instead */}
+      <AlertFocus hostId={hostId} kinds={['state']} focus={sp.focus} dedupeNotLike="file%" />
       <Card title="変化・活動の履歴（新しい順）">
         <form className="mb-3 grid grid-cols-2 gap-2 text-sm sm:flex sm:flex-wrap" action="/changes">
           <select name="days" defaultValue={String(days)} className="input sm:w-auto">{[1, 7, 30, 90, 180].map((d) => <option key={d} value={d}>{d}日</option>)}</select>
