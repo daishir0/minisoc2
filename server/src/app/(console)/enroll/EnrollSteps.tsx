@@ -29,6 +29,7 @@ export function EnrollSteps({ publicUrl }: { publicUrl: string }) {
             <CopyBlock text={nodeUbuntu} />
           </div>
         </details>
+        <p className="mt-2 text-xs text-muted"><b>自動更新について</b>：一度インストールすれば、各ホストは毎時の定期実行のたびにサーバーの最新版を確認し、新しければ<b>署名を検証したうえで自動的に自己更新</b>します（常駐の制御チャンネル経由なら数分で反映）。手動の入れ替えは不要で、取得できないときは手元の版で動き続けます。</p>
       </div>
 
       <div>
@@ -62,6 +63,14 @@ export function EnrollSteps({ publicUrl }: { publicUrl: string }) {
               <li><b>CPU：普段ほぼゼロ</b>。1時間ごとに数秒〜十数秒の短いバースト（証明書の棚卸しは1日1回でやや長め）。</li>
               <li><b>ネットワーク：1時間ごとの報告（数MB程度）</b>＋ログ増分、更新がある時だけ本体ダウンロード（約200KB）。</li>
               <li><b>プル型の負荷は minisoc2 サーバー側</b>。ホスト側は毎回の読み取りコマンドのみで、ログ取得は増分＋上限付きで軽量です。</li>
+            </ul>
+          </div>
+          <div>
+            <div className="mb-1 font-semibold text-fg">自律更新</div>
+            <ul className="list-disc space-y-1 pl-5">
+              <li>新版はサーバー配信の manifest を各ホストが取得し、<b>sha256＋ed25519 署名を検証してから</b>適用します（改ざんビルドは入りません。既定ON＝<code>autoUpdate</code>）。特定版に固定したい場合は <code>pin</code>、自動更新を止めたい場合は <code>autoUpdate=false</code>。</li>
+              <li>更新物は <code>~/.minisoc2</code> 配下に閉じ、<b>監視対象システムは無改変</b>のまま。取得できなければ手元の版で継続します。</li>
+              <li>プル型はサーバー側で動くため「エージェント更新」の概念はありません（minisoc2サーバーを更新すれば、次回ポーリングから新ロジックで収集）。</li>
             </ul>
           </div>
         </div>
