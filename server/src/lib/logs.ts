@@ -21,14 +21,18 @@ function utcDay(d: Date): string {
 // line to a (day, vhost, status, response-bytes, client IP) tuple so the daily job can flag traffic /
 // error-rate spikes and large single-IP transfers. The day comes from the log line itself (not ingest
 // time), so pull hosts — which send lines without a per-line timestamp — still bucket on the right day.
-const ACCESS_SRC = /access[_.]log$/;
+// Web access logs are detected by CONTENT (a line that parses as CLF/combined), not by filename, so logs
+// named e.g. site-2026-12-07.log / front-2026-12-07.log are analysed just like *access_log.
 const CLF = /^(\S+) \S+ \S+ \[(\d{2})\/([A-Za-z]{3})\/(\d{4}):[^\]]*\] "[A-Z]+ \S+ [^"]*" (\d{3}) (\d+|-)/;
 const MON: Record<string, string> = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
 
 // Turn an access-log source path into a stable site label: basename, without .gz or a trailing date.
 function vhostOf(source: string): string {
   let b = source.replace(/^file:/, '');
-  b = b.slice(b.lastIndexOf('/') + 1).replace(/\.gz$/, '').replace(/[-.]\d{8}$/, '');
+  b = b.slice(b.lastIndexOf('/') + 1).replace(/\.gz$/, '');
+  // Strip a rotation date (YYYY-MM-DD / YYYY_MM_DD / YYYYMMDD / YYYYMM) whether at the end or just before the
+  // extension, so each day's file collapses to one stable site label (e.g. site-2026-12-07.log → site.log).
+  b = b.replace(/[-._](\d{4}-\d{2}-\d{2}|\d{4}_\d{2}_\d{2}|\d{8}|\d{6})(?=(\.[A-Za-z0-9]+)?$)/, '');
   return b.slice(0, 200);
 }
 
@@ -162,7 +166,7 @@ async function ingestWeb(hostId: string, entries: { s: string; m: string }[]): P
   const web = new Map<string, W>();
   const byIp = new Map<string, I>();
   for (const e of entries) {
-    if (!ACCESS_SRC.test(vhostOf(e.s))) continue;
+    // Content-based: any line that parses as an access-log entry counts, regardless of the file's name.
     const m = CLF.exec(e.m);
     if (!m) continue;
     const [, ip, dd, mon, yy, st, bytes] = m;
