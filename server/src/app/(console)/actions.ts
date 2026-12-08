@@ -15,7 +15,7 @@ import { parseTaskKey } from '@/lib/tasks';
 import { encryptPassword, getMail, getPolicy, setSetting, type MailSettings, type PolicySettings } from '@/lib/settings';
 import { parseAllowList } from '@/lib/ipallow';
 
-export type Result = { ok?: string; error?: string; token?: string };
+export type Result = { ok?: string; error?: string; token?: string; id?: string };
 
 export async function createEnrollToken(_: Result, fd: FormData): Promise<Result> {
   await requireUser();
@@ -118,12 +118,9 @@ export async function addPullHost(_: Result, fd: FormData): Promise<Result> {
     [id, sshHost, port, sshUser, auth, encryptPassword(secret), passphrase ? encryptPassword(passphrase) : '', scanPaths, logGlobs],
   );
   await opsEvent(`プル型ホスト「${name}」を登録（${sshUser}@${sshHost}）`, id);
-  try {
-    await pollPull(id); // initial connection test + first collection; errors are stored on the target
-  } catch {
-    /* shown as last_error on the host page */
-  }
-  redirect(`/hosts/${id}`);
+  // Register only; the client then runs the connection test with live progress via the SSE endpoint
+  // (/api/pull/[id]/test). This avoids a long blocking request and lets the UI show where it stops.
+  return { ok: '登録しました。接続テストを開始します。', id };
 }
 
 export async function savePullAide(fd: FormData): Promise<void> {

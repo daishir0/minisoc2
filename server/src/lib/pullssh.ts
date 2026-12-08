@@ -113,7 +113,8 @@ echo '@@DONE@@'
 `;
 }
 
-function runRemote(t: PullTarget, script: string, timeoutMs = 180_000): Promise<{ code: number; stdout: string; stderr: string }> {
+function runRemote(t: PullTarget, script: string, timeoutMs = 180_000, onStep?: OnPullStep): Promise<{ code: number; stdout: string; stderr: string }> {
+  const step: OnPullStep = onStep ?? (() => {});
   return new Promise((resolve) => {
     const dir = mkdtempSync(join(tmpdir(), 'minisoc2-pull-'));
     const known = join(dir, 'known_hosts');
@@ -138,8 +139,9 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000): Promise<
       args = ['-e', 'ssh', ...opts, '-o', 'PubkeyAuthentication=no', '-o', 'PreferredAuthentications=password,keyboard-interactive',
         `${t.ssh_user}@${t.ssh_host}`, 'sh', '-s'];
     }
+    step({ step: 'connect', status: 'run', detail: `SSH接続中 … ${t.ssh_host}:${t.ssh_port}` });
     const p = spawn(cmd, args, { env });
-    let stdout = '', stderr = '', settled = false;
+    let stdout = '', stderr = '', settled = false, remoteStarted = false;
     const killer = setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* */ } }, timeoutMs);
     const finish = (code: number, errExtra = '') => {
       if (settled) return; settled = true;
@@ -149,10 +151,18 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000): Promise<
     };
     // A spawn failure (e.g. sshpass/ssh not installed → ENOENT) emits 'error', not 'close'. Without this the
     // promise would never resolve and the connection test would hang forever (and throw uncaughtException).
-    p.on('error', (e) => finish(1, `${cmd} を起動できません（${(e as NodeJS.ErrnoException).code === 'ENOENT' ? `${cmd} が未インストールの可能性` : e.message}）。`));
-    p.stdout.on('data', (d) => (stdout += d));
+    p.on('error', (e) => { step({ step: 'connect', status: 'error', detail: `${cmd} を起動できません` }); finish(1, `${cmd} を起動できません（${(e as NodeJS.ErrnoException).code === 'ENOENT' ? `${cmd} が未インストールの可能性` : e.message}）。`); });
+    p.stdout.on('data', (d) => {
+      stdout += d;
+      if (!remoteStarted) { remoteStarted = true; step({ step: 'connect', status: 'ok' }); step({ step: 'remote', status: 'run', detail: 'リモートで収集中 … 応答受信中' }); }
+    });
     p.stderr.on('data', (d) => (stderr += d));
-    p.on('close', (code) => finish(code ?? 1));
+    p.on('close', (code) => {
+      const okRemote = (code ?? 1) === 0 || stdout.includes('@@DONE@@');
+      if (remoteStarted) step({ step: 'remote', status: okRemote ? 'ok' : 'error', detail: `応答 ${(stdout.length / 1024).toFixed(1)}KB 受信` });
+      else step({ step: 'connect', status: 'error', detail: '接続/応答がありません' });
+      finish(code ?? 1);
+    });
     try { p.stdin.end(script); } catch { /* stdin may be gone if spawn failed */ }
   });
 }
@@ -289,17 +299,27 @@ export function parsePorts(text: string): { proto: 'tcp' | 'tcp6'; addr: string;
   return out;
 }
 
-export async function pollPull(hostId: string): Promise<{ ok: boolean; packages?: number; logs?: number; error?: string }> {
+// Live-progress callback for the connection test (SSE). Steps: prepare / connect / remote / parse / ingest
+// / logs / done. status: run (in progress) | ok | error. Optional — the worker calls pollPull with none.
+export type PullStep = { step: string; status: 'run' | 'ok' | 'error'; detail?: string };
+export type OnPullStep = (s: PullStep) => void;
+
+export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ ok: boolean; packages?: number; logs?: number; error?: string }> {
+  const step: OnPullStep = onStep ?? (() => {});
   // Pull hosts have no agent to time the scan, so measure the server-side SSH collection ourselves — the
   // synthesized report then carries a real duration instead of a misleading 0.0秒.
   const t0 = Date.now();
+  step({ step: 'prepare', status: 'run', detail: '接続情報を読み込み中' });
   const t = await q1<PullTarget>('SELECT * FROM pull_targets WHERE host_id=$1', [hostId]);
   const host = await q1<HostRow>('SELECT id, name, hostname, baseline_done, disabled, state, system_roots, allowed_ips FROM hosts WHERE id=$1', [hostId]);
-  if (!t || !host) return { ok: false, error: 'not found' };
-  const res = await runRemote(t, buildScript(t));
+  if (!t || !host) { step({ step: 'prepare', status: 'error', detail: 'ホストが見つかりません' }); return { ok: false, error: 'not found' }; }
+  step({ step: 'prepare', status: 'ok', detail: `${t.ssh_user}@${t.ssh_host}:${t.ssh_port}（${t.auth === 'key' ? 'PEM鍵' : 'パスワード'}認証）` });
+  const res = await runRemote(t, buildScript(t), 180_000, step);
   if (res.code !== 0 && !res.stdout.includes('@@DONE@@')) {
-    await q('UPDATE pull_targets SET last_poll_at=now(), last_error=$2 WHERE host_id=$1', [hostId, res.stderr || `ssh exit ${res.code}`]);
-    return { ok: false, error: res.stderr || `ssh exit ${res.code}` };
+    const err = res.stderr || `ssh exit ${res.code}`;
+    await q('UPDATE pull_targets SET last_poll_at=now(), last_error=$2 WHERE host_id=$1', [hostId, err]);
+    step({ step: 'done', status: 'error', detail: friendlyError(err) });
+    return { ok: false, error: err };
   }
   const out = res.stdout;
   // The report's package source paths are absolute, so scanPaths must be absolute too (with ~
@@ -358,8 +378,11 @@ export async function pollPull(hostId: string): Promise<{ ok: boolean; packages?
     filesTruncated: aideTruncated,
     errors: [],
   };
+  step({ step: 'parse', status: 'ok', detail: `パッケージ/SBOM ${pkgs.length}・プロセス ${report.processes?.length ?? 0}・待受ポート ${report.state.ports.length}・送信接続 ${report.connections?.length ?? 0}・SSH鍵 ${report.crypto?.ssh.length ?? 0}` });
+  step({ step: 'ingest', status: 'run', detail: '取り込み中（SBOM・状態）' });
   await ingestReport(host, report);
   await q('UPDATE hosts SET needs_match=true WHERE id=$1', [hostId]);
+  step({ step: 'ingest', status: 'ok' });
 
   // logs: incremental, update per-file offsets
   const entries: LogEntry[] = [];
@@ -370,9 +393,24 @@ export async function pollPull(hostId: string): Promise<{ ok: boolean; packages?
   }
   let logN = 0;
   if (entries.length) {
+    step({ step: 'logs', status: 'run', detail: `ログ ${entries.length} 行を取り込み中` });
     const r = await ingestLogs(host, { schema: 1, agentVersion: 'pull-ssh', entries, truncated: 0 });
     logN = r.lines;
   }
+  step({ step: 'logs', status: 'ok', detail: logN ? `新規ログ ${logN} 行` : '新規ログなし' });
   await q('UPDATE pull_targets SET last_poll_at=now(), last_error=NULL, log_state=$2 WHERE host_id=$1', [hostId, JSON.stringify(nextState)]);
+  step({ step: 'done', status: 'ok', detail: `完了（パッケージ ${pkgs.length}・ログ ${logN} 行・所要 ${((Date.now() - t0) / 1000).toFixed(1)}秒）` });
   return { ok: true, packages: pkgs.length, logs: logN };
+}
+
+// Turn an ssh/sshpass failure into a one-line Japanese hint for the UI.
+function friendlyError(err: string): string {
+  const e = err.toLowerCase();
+  if (/sshpass.*enoent|起動できません/.test(e) || /spawn sshpass/.test(e)) return 'サーバーに sshpass がありません（パスワード認証に必要）。導入するか PEM鍵認証に切替えてください。';
+  if (/permission denied|auth/.test(e)) return '認証に失敗しました。ユーザー/パスワード、または鍵・パスフレーズを確認してください。';
+  if (/timed out|timeout/.test(e)) return '接続/応答がタイムアウトしました。ホスト名・ポート・到達性（ファイアウォール）を確認してください。';
+  if (/connection refused/.test(e)) return '接続を拒否されました。ポート番号やSSHの許可設定を確認してください。';
+  if (/could not resolve|name or service not known|nodename/.test(e)) return 'ホスト名を解決できません。サーバー名を確認してください。';
+  if (/host key|known_hosts/.test(e)) return 'ホスト鍵の検証で問題が発生しました。';
+  return err.slice(0, 300);
 }

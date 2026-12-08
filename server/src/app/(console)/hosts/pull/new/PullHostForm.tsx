@@ -2,6 +2,7 @@
 
 import { useActionState, useRef, useState } from 'react';
 import { addPullHost, type Result } from '../../../actions';
+import { PullTestLive } from '@/components/PullTestLive';
 
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
   return (
@@ -28,6 +29,16 @@ export function PullHostForm() {
     r.onload = () => { setSecret(String(r.result ?? '')); setFileName(f.name); };
     r.readAsText(f);
   };
+
+  // After registration, run the connection test with live progress (redirect to the host on success).
+  if (state.id) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-green-600">{state.ok}</p>
+        <PullTestLive hostId={state.id} redirectOnDone />
+      </div>
+    );
+  }
 
   return (
     <form action={action} className="grid gap-4 md:grid-cols-2">

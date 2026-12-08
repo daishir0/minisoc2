@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { Masked, MaskFree } from '@/components/Mask';
 import { Card, Sev, ago } from '@/components/ui';
 import { HostTypeCompare } from '@/components/HostTypeCompare';
+import { PullTestButton } from '@/components/PullTestButton';
 import { CRITICALITY, EXPOSURE } from '@/lib/systemmeta';
 import { q, q1 } from '@/lib/db';
 import { ipAllowed } from '@/lib/ipallow';
@@ -343,6 +344,8 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
             <dt className="text-muted">状態</dt><dd>{pull.last_error ? <span className="text-red-600">エラー</span> : <span className="text-green-600">正常</span>}</dd>
             {pull.last_error && <><dt className="text-red-600">詳細</dt><dd className="break-all text-red-600">{pull.last_error}</dd></>}
           </dl>
+          <p className="mt-2 text-xs text-muted">接続やコマンドのどこで止まるか・エラー内容をライブで確認できます（読み取り専用の収集を1回実行）。</p>
+          <PullTestButton hostId={h.id} />
         </Card>
       )}
       {h.kind !== 'pull' && (
