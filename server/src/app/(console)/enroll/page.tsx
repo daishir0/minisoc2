@@ -5,6 +5,7 @@ import { HostTypeCompare } from '@/components/HostTypeCompare';
 import { q } from '@/lib/db';
 import { revokeEnrollToken } from '../actions';
 import { EnrollForm } from './EnrollForm';
+import { EnrollSteps } from './EnrollSteps';
 
 export default async function EnrollPage() {
   const publicUrl = (process.env.PUBLIC_URL ?? '').replace(/\/+$/, '');
@@ -27,6 +28,7 @@ export default async function EnrollPage() {
           <summary className="cursor-pointer text-sm text-accent">登録タイプの違い（通常 / プル型）を見る</summary>
           <div className="mt-3"><HostTypeCompare /></div>
         </details>
+        <EnrollSteps publicUrl={publicUrl} />
       </Card>
       <Card title="有効な登録トークン">
         {tokens.length === 0 ? <p className="text-sm text-muted">ありません。</p> : (
