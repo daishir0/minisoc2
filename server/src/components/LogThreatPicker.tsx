@@ -82,7 +82,7 @@ export function LogThreatPicker({ threats, ackAction, trustAction, benignAction 
               </div>
               <div className="flex flex-wrap gap-1 sm:shrink-0">
                 {t.ip && <form action={trustAction}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="ip" value={t.ip} /><button className="btn-ghost">自分です（<Masked kind="addr">{t.ip}</Masked>）</button></form>}
-                {t.hostId && <DrillLink patch={drillPatch} className="btn-ghost">調べる</DrillLink>}
+                {t.hostId && <DrillLink patch={drillPatch} focusGraph className="btn-ghost" title="このソースの量の推移（7日・折れ線）をグラフで表示し、下に該当生ログを連動表示">調べる</DrillLink>}
                 <form action={ackAction}><input type="hidden" name="id" value={t.id} /><button name="status" value="ack" className="btn-ghost">確認済み</button></form>
                 {t.benignReviewable && t.hostId && (
                   <form action={benignAction}>

@@ -6,6 +6,10 @@ export const LOG_FIELDS = ['host', 'source', 'cat', 'vhost', 'status', 'q', 'rul
 export type LogField = (typeof LOG_FIELDS)[number];
 export type LogFilter = Partial<Record<LogField, string>>;
 export const LOG_EVENT = 'minisoc2:logfilter';
+// Fired by an "investigate this anomaly" action (the 調べる button) that wants the EXPLORER GRAPH to switch to
+// the event-focused trend view (per-source line, 7 days), the same visual the alert-mail deep-link opens on —
+// as opposed to an ordinary in-graph drill (a bar/cell click), which only narrows the filter + raw logs.
+export const LOG_FOCUS_EVENT = 'minisoc2:logfocus';
 
 export function readLogFilter(): LogFilter {
   const f: LogFilter = {};
@@ -15,15 +19,18 @@ export function readLogFilter(): LogFilter {
 
 // Merge `patch` into the current filter (a key with '' / null / undefined is removed), update the URL in
 // place (anchored to #raw) and notify the raw viewer. Optionally smooth-scroll the raw section into view.
-export function applyLogFilter(patch: LogFilter, opts?: { scroll?: boolean }): void {
+export function applyLogFilter(patch: LogFilter, opts?: { scroll?: boolean; focusGraph?: boolean }): void {
   const next = readLogFilter();
   for (const [k, v] of Object.entries(patch)) { if (v == null || v === '') delete next[k as LogField]; else next[k as LogField] = v; }
   try {
     const u = new URLSearchParams();
     for (const k of LOG_FIELDS) if (next[k]) u.set(k, next[k]!);
     const qs = u.toString();
-    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + '#raw');
+    // focusGraph anchors the URL at the explorer graph (not #raw) and asks it to switch to the trend view.
+    const anchor = opts?.focusGraph ? '#explorer' : '#raw';
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + anchor);
     window.dispatchEvent(new CustomEvent(LOG_EVENT, { detail: next }));
-    if (opts?.scroll) document.getElementById('raw')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (opts?.focusGraph) window.dispatchEvent(new CustomEvent(LOG_FOCUS_EVENT, { detail: next }));
+    if (opts?.scroll) document.getElementById(opts?.focusGraph ? 'explorer' : 'raw')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch { /* ignore */ }
 }

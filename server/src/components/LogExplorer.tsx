@@ -5,7 +5,7 @@ import type { EChartsType } from 'echarts';
 import { useMask } from '@/components/Mask';
 import { pseudo } from '@/lib/mask';
 import { CAT_LABEL } from '@/lib/logcat';
-import { applyLogFilter, readLogFilter, type LogFilter } from '@/lib/logfilter';
+import { applyLogFilter, readLogFilter, LOG_FOCUS_EVENT, type LogFilter } from '@/lib/logfilter';
 import { MEASURES, DIM_LABEL, CHARTS, DEV_CHARTS, PRESETS, ANGLES, AGG_FILTER_KEYS, RAW_DIMS, type MeasureKey, type DimKey, type ChartKey, type ModeKey, type Angle } from '@/lib/logexplore';
 
 const WEB_MEASURES = new Set<MeasureKey>(['web', 's4', 's5', 'bytes', 'ips', 'ipreq']);
@@ -67,6 +67,22 @@ export function LogExplorer({ hosts, ruleTitles, initialHost, initialCat }: { ho
   useEffect(() => { const f = readLogFilter(); const seed: Record<string, string> = {};
     for (const k of AGG_FILTER_KEYS) if (f[k as keyof LogFilter]) seed[k] = f[k as keyof LogFilter]!;
     if (Object.keys(seed).length) setFilters(seed);
+  }, []);
+
+  // "調べる" (investigate this anomaly) → switch the graph to the SAME event-trend view the alert-mail link
+  // opens on: this source's volume over the last 7 days (per-source line, total), with the anomaly's
+  // host/source/cat/day applied. Then scroll the graph into view. (Ordinary in-graph drills don't fire this.)
+  useEffect(() => {
+    const onFocus = (e: Event) => {
+      const f = (e as CustomEvent<LogFilter>).detail ?? {};
+      const seed: Record<string, string> = {};
+      for (const k of AGG_FILTER_KEYS) if (f[k as keyof LogFilter]) seed[k] = f[k as keyof LogFilter]!;
+      setMeasure('logs'); setMode('total'); setDim('source'); setChart('line'); setRange('7');
+      setFilters(seed);
+      document.getElementById('explorer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    window.addEventListener(LOG_FOCUS_EVENT, onFocus);
+    return () => window.removeEventListener(LOG_FOCUS_EVENT, onFocus);
   }, []);
 
   useEffect(() => {
@@ -225,7 +241,7 @@ export function LogExplorer({ hosts, ruleTitles, initialHost, initialCat }: { ho
   const empty = isDev ? dev.length === 0 : data.rows.length === 0;
 
   return (
-    <div>
+    <div id="explorer" className="scroll-mt-20">
       <div className="mb-3 flex flex-wrap gap-1.5">
         {PRESETS.map((p) => (
           <button key={p.label} type="button" onClick={() => applyPreset(p)}
