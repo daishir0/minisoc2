@@ -76,7 +76,10 @@ export function LogExplorer({ hosts, ruleTitles, initialHost, initialCat }: { ho
     const onFocus = (e: Event) => {
       const f = (e as CustomEvent<LogFilter>).detail ?? {};
       const seed: Record<string, string> = {};
-      for (const k of AGG_FILTER_KEYS) if (f[k as keyof LogFilter]) seed[k] = f[k as keyof LogFilter]!;
+      // Exclude 'day' here: the graph shows the WHOLE 7-day trend (the anomaly day is what we want to SEE in
+      // context, not filter down to). A 'day' filter collapses the line to a single point → a near-empty chart.
+      // The raw-log viewer still receives 'day' via LOG_EVENT, so its lines stay pinned to that day.
+      for (const k of AGG_FILTER_KEYS) if (k !== 'day' && f[k as keyof LogFilter]) seed[k] = f[k as keyof LogFilter]!;
       setMeasure('logs'); setMode('total'); setDim('source'); setChart('line'); setRange('7');
       setFilters(seed);
       document.getElementById('explorer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
