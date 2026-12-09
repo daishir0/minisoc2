@@ -458,7 +458,7 @@ async function diskGuard() {
       // Recovery is a self-resolving state transition: close the still-open 逼迫 alert (the condition it
       // reported is over, so it must leave the 要対応 board), and raise the 復旧 notice as an already-acked
       // info item — the mail still goes out (notifyPending ignores status) but it never sits in 重要.
-      await q("UPDATE alerts SET status='resolved', resolved_at=now() WHERE kind='disk' AND status='open' AND dedupe_key LIKE 'disk:true:%'");
+      await q("UPDATE alerts SET status='resolved' WHERE kind='disk' AND status='open' AND dedupe_key LIKE 'disk:true:%'");
       await raiseAlert({ kind: 'disk', severity: 'info', title: `ディスク使用率 ${used}% に下がったため生ログの保存を再開しました`, detail, dedupeKey: `disk:false:${hour}` });
       await q("UPDATE alerts SET status='ack' WHERE kind='disk' AND status='open' AND dedupe_key LIKE 'disk:false:%'");
     }
