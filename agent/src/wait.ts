@@ -68,7 +68,15 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
     let alive: ReturnType<typeof setInterval> | null = null;
     let last = Date.now();
 
-    const done = () => { if (alive) clearInterval(alive); resolve(); };
+    // Resolve exactly once and free every handle. CRUCIAL: this must run on BOTH 'close' AND 'error'.
+    // If an error occurs before the handshake completes (handshake timeout, TCP reset, TLS failure, or a
+    // 101 followed by an immediate drop), the `ws` library may emit only 'error' and no 'close'. If 'error'
+    // did not resolve, this Promise would hang; with no live handle left the Node event loop would empty and
+    // the process would exit 0 — which systemd (Restart=always) turns into a 10s restart loop that floods the
+    // journal, instead of the intended in-process exponential-backoff reconnect. terminate() also drops any
+    // half-open socket so the loop can back off cleanly.
+    let settled = false;
+    const done = () => { if (settled) return; settled = true; if (alive) clearInterval(alive); try { sock.terminate(); } catch { /* */ } resolve(); };
 
     sock.on('open', () => {
       attempt = 0;
@@ -99,7 +107,7 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
       }
     });
     sock.on('close', done);
-    sock.on('error', () => { /* close will follow */ });
+    sock.on('error', () => { done(); }); // must resolve too — 'close' does NOT always follow 'error' (see done)
   });
 
   console.log(`[wait] control channel to ${url}`);
