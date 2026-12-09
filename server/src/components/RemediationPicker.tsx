@@ -324,6 +324,22 @@ export function RemediationPicker({ host, address, path, system, systemId, osId,
     try { await navigator.clipboard.writeText(prompt); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ }
   };
 
+  // Copy ONLY the checked rows as a Markdown table, to paste the vulnerability facts into another AI/tool.
+  // Mirrors the crypto page's "Markdownでコピー"; blocked while masked (the table carries the real host/system).
+  const [mdCopied, setMdCopied] = useState(false);
+  const esc = (s: string | number | undefined) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const buildVulnMd = () => [
+    `# ${system}（${host}）脆弱性 ${chosen.length}件`,
+    '',
+    '| CVE | パッケージ | 現行版 | 修正版 | 重大度 | KEV | 概要 |',
+    '|---|---|---|---|---|---|---|',
+    ...chosen.map((f) => `| ${esc(f.cve)} | ${esc(f.pkg)} | ${esc(f.version || '—')} | ${esc(f.osFixed || f.fixed || '—')} | ${esc(f.severity)} | ${f.kev ? 'KEV' : '—'} | ${esc(f.summary || '—')} |`),
+  ].join('\n');
+  const copyMd = async () => {
+    if (masked || !chosen.length) return;
+    try { await navigator.clipboard.writeText(buildVulnMd()); setMdCopied(true); setTimeout(() => setMdCopied(false), 1500); } catch { /* clipboard blocked */ }
+  };
+
   // Findings not pre-selected by default (default = KEV + critical only). Surfaced so the user knows
   // the lower-severity issues are detected and selectable, not missing.
   const extra = { high: 0, medium: 0, low: 0 } as Record<string, number>;
@@ -440,7 +456,8 @@ export function RemediationPicker({ host, address, path, system, systemId, osId,
       </div>
       {/* On phones the CVE list is long; keep the primary copy action within thumb reach as a sticky
           bottom bar. On >=sm it returns to a normal right-aligned button. */}
-      <div className="sticky bottom-0 z-10 flex justify-end border-t border-line bg-bg/95 py-2 backdrop-blur sm:static sm:border-0 sm:bg-transparent sm:py-0 sm:backdrop-blur-none">
+      <div className="sticky bottom-0 z-10 flex flex-wrap justify-end gap-2 border-t border-line bg-bg/95 py-2 backdrop-blur sm:static sm:border-0 sm:bg-transparent sm:py-0 sm:backdrop-blur-none">
+        <button type="button" onClick={copyMd} disabled={!chosen.length || masked} title={masked ? 'デモ用マスク中はコピーできません（解除してください）' : 'チェックした脆弱性だけをMarkdownの表でコピー（他のAIに貼り付け用）'} className="btn-ghost w-full text-sm disabled:opacity-50 sm:w-auto sm:text-xs">{mdCopied ? 'コピーしました' : masked ? '🕶 マスク中' : `📋 チェックした脆弱性をMarkdownでコピー（${chosen.length}）`}</button>
         <button type="button" onClick={copy} disabled={prompt.startsWith('（') || masked} title={masked ? 'デモ用マスク中はコピーできません（解除してください）' : undefined} className="btn w-full text-sm disabled:opacity-50 sm:w-auto sm:text-xs">{copied ? 'コピーしました' : masked ? '🕶 マスク中（コピー不可）' : '📋 プロンプトをコピー'}</button>
       </div>
 
