@@ -128,7 +128,9 @@ export type VulnRow = CveRow & { host_id: string; host: string };
 export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[], publicUrl: string): Mail[] {
   const url = publicUrl.replace(/\/+$/, '');
   const mails: Mail[] = [];
-  const hostOf = (a: PendingAlert) => a.host_name ?? '(ホスト不明)';
+  // A host-less alert is never a host whose name we failed to resolve — those kinds (disk / feed) are
+  // instance-wide events on the minisoc2 server itself, so name them that way instead of "(ホスト不明)".
+  const hostOf = (a: PendingAlert) => a.host_name ?? 'minisoc2サーバ（本体）';
 
   // 1) urgent events: group by host × kind → one mail per group (capped; overflow folds into one summary)
   const urgent = toSend.filter((a) => URGENT_KINDS.has(a.kind));
