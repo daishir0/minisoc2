@@ -56,3 +56,79 @@ export function logThreatPrompt(
   ];
   return lines.join('\n');
 }
+
+// Context for an ad-hoc investigation of the log slice the user is CURRENTLY looking at (after drilling the
+// graph / 調べる), rather than a formal alert. Built from the explorer's active filter + the on-screen sample.
+export interface LogViewCtx {
+  host: string; hostId: string; address?: string;
+  source?: string; cat?: string; vhost?: string; day?: string; status?: string; q?: string;
+  sample: string[]; // raw log messages currently shown on the page (evidence)
+}
+
+// Same READ-ONLY, host-guarded, 🔴/🟡/🟢 structure as logThreatPrompt, but the TARGET is described by the
+// active filter so it fits any pattern (web recon, journal surge, auth brute force, sudo, …), not just web.
+export function logViewPrompt(c: LogViewCtx): string {
+  const src = c.source ?? '';
+  const kind = /access[_.]log/i.test(src) || c.cat === 'web' ? 'web'
+    : /auth\.log|secure|sshd|sudo|fail2ban/i.test(src) || c.cat === 'auth' ? 'auth'
+    : /journal:|audit/i.test(src) || c.cat === 'audit' || c.cat === 'sys' ? 'journal'
+    : 'generic';
+  const CAT_JA: Record<string, string> = { web: 'Webアクセス', auth: '認証', audit: '監査(audit)', sys: 'システム(journal)' };
+  const target = [
+    c.source ? `- ソース   : ${c.source.replace(/^file:/, '')}` : '',
+    !c.source && c.cat ? `- カテゴリ : ${CAT_JA[c.cat] ?? c.cat}` : '',
+    c.vhost ? `- サイト   : ${c.vhost}` : '',
+    c.day ? `- 日付     : ${c.day}` : '- 期間     : 直近の表示範囲',
+    c.status ? `- ステータス絞り込み : ${c.status}` : '',
+    c.q ? `- 本文検索 : ${c.q}` : '',
+  ].filter(Boolean);
+  // Per-kind emphasis for 観点 #2 (the "正体" step); the rest of the checklist is pattern-agnostic.
+  const aspect2 = kind === 'web'
+    ? `送信元IP上位・ステータス内訳・リクエストパス上位・UA（単一IP集中か分散か／スキャナ探索か正規トラフィックか）。`
+    : kind === 'auth'
+    ? `失敗の集中元IP・初見IPのログイン成功・sudo/su の異常・鍵/パスワード試行の分散度・横展開の痕跡。`
+    : kind === 'journal'
+    ? `反復メッセージ上位（UUID/数値は正規化）・エラーか正常ログか・該当サービスの NRestarts と稼働状態・クラッシュ/再起動の有無。`
+    : `内訳を分解し、正規の活動か異常かを実データで切り分ける（上位の送信元・対象・メッセージ）。`;
+  const sample = c.sample.slice(0, 40);
+  const lines = [
+    `あなたはホスト「${c.host}」上で動作している Claude Code です。以下の「minisoc2 で現在表示中のログ範囲」を、変更を一切加えずに（READ-ONLY）調査し、脅威か否かを判定してください。`,
+    ``,
+    `# 実行対象ホスト（取り違え防止・必ず確認）`,
+    `- ホスト名 : ${c.host}`,
+    `- 接続先   : ${c.address || '不明'}`,
+    `- ホストID : ${c.hostId}（minisoc2 の識別子）`,
+    `作業前に \`hostname\` を実行し、このプロンプトが想定するホスト（上記）と一致することを確認してください。一致しなければ中止。`,
+    ``,
+    `# これは調査専用プロンプトです（READ-ONLY・絶対に変更しない）`,
+    `禁止：設定変更 / サービス再起動 / ファイル編集 / 遮断ルール追加 / パッケージ操作。`,
+    `許可：ログ・journal・ss・ps 等の読み取りコマンドのみ。遮断や恒久対処は「推奨」として提示するだけで実行しない。`,
+    ``,
+    `# 調査対象（minisoc2 で現在表示中の条件）`,
+    ...target,
+    `ユーザーはグラフで量の推移を確認し、違和感があったためこの範囲を精査したい、という状況です。`,
+    ...(sample.length ? [
+      ``,
+      `# 画面に表示中の生ログ サンプル（${sample.length}行・証拠）`,
+      '```',
+      ...sample.map((l) => l.slice(0, 400)),
+      '```',
+    ] : []),
+    ``,
+    `# 調べる観点（必ず実データで）`,
+    `1. 実在性：この条件のレコードを自分で数え直す（ローテーション／.gz／当日未収集・タイムゾーン境界の取りこぼしを疑う）。グラフの急増が実ログと一致するか。`,
+    `2. 正体：${aspect2}`,
+    `3. 悪性度：スキャン／探索（.env/.git/phpinfo/設定ファイル等）・ブルートフォース・不正実行か、正規トラフィック／アプリ入力不備／想定内の増加か。`,
+    `4. 影響の裏取り：機微パスに 200 を返していないか（情報漏洩）。認証突破・5xx連鎖・クラッシュ/再起動・新規プロセスや外部通信の有無。`,
+    `5. 露出：外部からの到達経路（公開ポート・vhost・認証）。ss -tlnp 等は読み取りのみ。`,
+    `6. 既知性：既知の攻撃キャンペーン・スキャナか（必要ならネット調査）。実悪用(KEV相当)があるか。`,
+    ``,
+    `# 出力（結論を先頭に）`,
+    `- 🔴 実脅威：到達・悪用または実害あり。根拠とともに推奨対処を提示（実行はしない）。`,
+    `- 🟡 要確認：判断材料が不足。追加で見るべきログ・コマンドを具体的に。`,
+    `- 🟢 問題なし：理由を明記し区分を併記 → false_positive／benign_traffic／blocked_no_impact／app_input_error／expected_spike。`,
+    ``,
+    `最後に「判定（🔴/🟡/🟢）｜区分｜1行結論」を1行で示す。`,
+  ];
+  return lines.join('\n');
+}

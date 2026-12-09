@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Masked, MaskFree } from '@/components/Mask';
+import { CopyBlock } from '@/components/CopyBlock';
 import { CAT_LABEL } from '@/lib/logcat';
 import { applyLogFilter, readLogFilter, LOG_EVENT, type LogFilter, type LogField } from '@/lib/logfilter';
+import { logViewPrompt } from '@/lib/logprompt';
 
 interface Line { ts: string | null; received_at: string; source: string; message: string; host: string }
 
@@ -23,6 +25,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays }: { hosts: R
   const [filter, setFilter] = useState<LogFilter>({});
   const [lines, setLines] = useState<Line[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(false);
   const ctx: Ctx = { hosts, ruleTitles };
   const reqId = useRef(0);
 
@@ -48,6 +51,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays }: { hosts: R
   const conds = (Object.keys(filter) as LogField[]).filter((k) => k !== 'hours' && filter[k]);
   const hours = filter.hours ?? '24';
   const set = (patch: LogFilter) => applyLogFilter(patch, { scroll: false });
+  const hostName = filter.host ? (hosts[filter.host] ?? '') : '';
 
   return (
     <div>
@@ -84,6 +88,29 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays }: { hosts: R
         )}
         <input defaultValue={filter.q ?? ''} key={'q' + (filter.q ?? '')} onKeyDown={(e) => { if (e.key === 'Enter') set({ q: (e.target as HTMLInputElement).value.trim() }); }} onBlur={(e) => set({ q: e.target.value.trim() })} placeholder="本文を検索（Enter）" className="input sm:w-48" />
       </form>
+
+      {/* Hand the slice you are now looking at to Claude Code as a READ-ONLY investigation prompt. Available
+          once the view is narrowed to a host (so the prompt can host-guard); mirrors the per-screen prompts. */}
+      {filter.host && (hostName) && (
+        <div className="mb-3">
+          <button type="button" onClick={() => setShowPrompt((v) => !v)} className="btn text-xs">
+            {showPrompt ? '閉じる' : '🔎 この表示内容をClaudeで調査（READ-ONLYプロンプト）'}
+          </button>
+          {showPrompt && (
+            <div className="mt-2">
+              <CopyBlock
+                text={logViewPrompt({
+                  host: hostName, hostId: filter.host!,
+                  source: filter.source, cat: filter.cat, vhost: filter.vhost,
+                  day: filter.day, status: filter.status, q: filter.q,
+                  sample: (lines ?? []).map((l) => `${l.source} ${l.message}`),
+                })}
+                mask={[{ from: hostName, kind: 'host' }]}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {lines === null ? (
         <p className="text-sm text-muted">読み込み中…</p>
