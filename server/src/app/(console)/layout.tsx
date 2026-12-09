@@ -13,7 +13,7 @@ import { logout } from '../(auth)/actions';
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
   const counts = await navCounts();
-  const badges = { assets: counts.staleHosts, detect: counts.detectAlerts };
+  const badges = { assets: counts.staleHosts, detect: counts.threatTotal };
   const maskInitial = (await cookies()).get(MASK_COOKIE)?.value === '1';
   return (
     <MaskProvider initial={maskInitial}>
