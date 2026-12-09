@@ -73,13 +73,21 @@ const URGENT_KINDS = new Set(['state', 'log', 'stale', 'feed', 'disk', 'agent', 
 const stripHost = (t: string) => t.replace(/^\[[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim();
 const cveOf = (t: string) => (t.match(/CVE-\d{4}-\d+/) ?? ['CVE不明'])[0];
 
-// Subject tail (the reason) and the opening sentence, per urgent kind.
-function urgentWording(host: string, kind: string): { reason: string; sentence: string; actsOnHost: boolean } {
+// Subject tail (the reason) and the opening sentence, per urgent kind. `rep` (the representative alert) lets
+// a kind whose alert can mean two opposite things — disk 逼迫 vs 復旧 — word itself from that alert's state.
+function urgentWording(host: string, kind: string, rep?: { dedupe_key: string; title: string }): { reason: string; sentence: string; actsOnHost: boolean; label?: string } {
   switch (kind) {
     case 'state': return { reason: `${host} で侵入の兆候を検出`, sentence: `${host} でホスト状態の重大な変化（侵入の兆候）を検出しました。`, actsOnHost: true };
     case 'log': return { reason: `${host} でログ異常を検出`, sentence: `${host} でログ上に通常と異なる変化を検出しました（内容は下記のとおり。偵察・アプリ起因・実攻撃かは内訳をご確認ください）。`, actsOnHost: true };
     case 'stale': return { reason: `${host} からの報告が停止`, sentence: `${host} からの定期報告が途絶えています。`, actsOnHost: true };
-    case 'disk': return { reason: `${host} でディスク逼迫`, sentence: `${host} のディスク使用率が上限を超えました（生ログの保存を停止している可能性）。`, actsOnHost: true };
+    // The disk alert fires on BOTH crossing: paused (逼迫) and resumed (復旧). dedupe_key is `disk:<paused>:…`,
+    // so `disk:false` (or a 再開/下回 title) is the recovery — word it as recovery, not as a shortage.
+    case 'disk': {
+      const recovered = !!rep && (/^disk:false/.test(rep.dedupe_key) || /再開|下がった|下回/.test(rep.title));
+      return recovered
+        ? { reason: `${host} でディスク逼迫が解消`, sentence: `${host} のディスク使用率が上限を下回り、生ログの保存を再開しました（逼迫は解消）。`, actsOnHost: true, label: 'ディスク復旧' }
+        : { reason: `${host} でディスク逼迫`, sentence: `${host} のディスク使用率が上限を超え、生ログの保存を一時停止しました（ルール判定と集計は継続）。`, actsOnHost: true, label: 'ディスク逼迫' };
+    }
     case 'agent': return { reason: `${host} でエージェントの異常`, sentence: `${host} のエージェントに異常が発生しました。`, actsOnHost: true };
     case 'baseline': return { reason: `${host} の監視基準線を確立`, sentence: `${host} の監視基準線（ベースライン）を確立しました。`, actsOnHost: true };
     case 'proc': return { reason: `${host} で不審なプロセス`, sentence: `${host} で不審なプロセスを検出しました（リバースシェル/マイナー/一時ディレクトリ実行など）。`, actsOnHost: true };
@@ -145,22 +153,22 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
     // too many at once (e.g. a network blip stales many hosts): one consolidated urgent mail
     const lines = ['至急の確認が必要な事象が発生しました。', ''];
     for (const g of groupList) {
-      const w = urgentWording(g.host, g.kind);
+      const w = urgentWording(g.host, g.kind, g.items[g.items.length - 1]);
       const t = stripHost(g.items[g.items.length - 1].title);
-      lines.push(`・${g.host}　${KIND_LABEL[g.kind] ?? g.kind}${g.items.length > 1 ? ` ×${g.items.length}` : ''}${t ? `：${t.length > 72 ? t.slice(0, 72) + '…' : t}` : ''}`);
+      lines.push(`・${g.host}　${w.label ?? KIND_LABEL[g.kind] ?? g.kind}${g.items.length > 1 ? ` ×${g.items.length}` : ''}${t ? `：${t.length > 72 ? t.slice(0, 72) + '…' : t}` : ''}`);
       lines.push(`   ▶ ${urgentLink(g.kind, g.host_id, url, g.items[g.items.length - 1])}`);
     }
     mails.push({ subject: `即時通知：要確認の事象 ${groupList.length}件`, body: lines.join('\n') });
   } else {
     for (const g of groupList) {
-      const w = urgentWording(g.host, g.kind);
+      const w = urgentWording(g.host, g.kind, g.items[g.items.length - 1]);
       const t = stripHost(g.items[g.items.length - 1].title);
       const n = g.items.length;
       const link = urgentLink(g.kind, g.host_id, url, g.items[g.items.length - 1]);
       const act = g.host_id || g.kind === 'feed' ? `▶ 今すぐ確認して対応 ${link}` : `▶ 詳細 ${link}`;
       const body = [
         w.sentence,
-        `内容：${KIND_LABEL[g.kind] ?? g.kind}${n > 1 ? ` ×${n}` : ''}${t ? `（${t.length > 100 ? t.slice(0, 100) + '…' : t}）` : ''}`,
+        `内容：${w.label ?? KIND_LABEL[g.kind] ?? g.kind}${n > 1 ? ` ×${n}` : ''}${t ? `（${t.length > 100 ? t.slice(0, 100) + '…' : t}）` : ''}`,
         '',
         act,
       ].join('\n');
