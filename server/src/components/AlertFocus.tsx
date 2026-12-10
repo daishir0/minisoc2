@@ -19,8 +19,9 @@ const TINT: Record<string, string> = {
 const RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 
 export async function AlertFocus({
-  hostId, kinds, focus, dedupeLike, dedupeNotLike, label = 'この通知の事象',
-}: { hostId?: string; kinds: string[]; focus?: string; dedupeLike?: string; dedupeNotLike?: string; label?: string }) {
+  hostId, kinds, focus, dedupeLike, dedupeNotLike, label = 'この通知の事象', onSuppress, suppressLabel = '🔕 今後は通知しない（承知）',
+}: { hostId?: string; kinds: string[]; focus?: string; dedupeLike?: string; dedupeNotLike?: string; label?: string;
+     onSuppress?: (fd: FormData) => void | Promise<void>; suppressLabel?: string }) {
   if (!hostId || !/^[0-9a-f-]{36}$/.test(hostId) || kinds.length === 0) return null;
   const params: unknown[] = [kinds, hostId];
   const where = ["a.status='open'", 'a.kind = ANY($1)', 'a.host_id=$2'];
@@ -65,6 +66,12 @@ export async function AlertFocus({
                 <span className="ml-auto text-xs text-muted">{ago(r.created_at)}</span>
               </div>
               {r.detail && <pre className="mt-1.5 whitespace-pre-wrap break-words text-xs text-muted">{r.detail}</pre>}
+              {onSuppress && (
+                <form action={onSuppress} className="mt-1.5">
+                  <input type="hidden" name="id" value={r.id} />
+                  <button className="btn-ghost text-[11px]" title="この既知事象を今後は通知しない（毎日の再通知を止める）。状況が変われば自動で再浮上します。">{suppressLabel}</button>
+                </form>
+              )}
             </li>
           );
         })}

@@ -313,6 +313,35 @@ export async function unreviewLogThreat(fd: FormData): Promise<void> {
   revalidatePath('/logs');
 }
 
+// Accept a crypto finding ("今後は通知しない"): record its dedupe stem (minus the date) so the daily crypto
+// scan stops re-raising it, and ack the current open instance(s). Reversible via unsuppressCrypto.
+export async function suppressCryptoAlert(fd: FormData): Promise<void> {
+  await requireUser();
+  const id = String(fd.get('id') ?? '');
+  if (!/^\d+$/.test(id)) return;
+  const a = await q1<{ host_id: string | null; title: string; dedupe_key: string }>(
+    "SELECT host_id, title, dedupe_key FROM alerts WHERE id=$1 AND kind='crypto'", [id]);
+  if (!a) return;
+  const stem = a.dedupe_key.replace(/:\d{4}-\d{2}-\d{2}$/, ''); // crypto:<host>:<key>:<rule>
+  await q(
+    `INSERT INTO crypto_ack(suppress_key, host_id, label) VALUES ($1,$2,$3)
+     ON CONFLICT (suppress_key) DO UPDATE SET label=EXCLUDED.label, created_at=now()`,
+    [stem, a.host_id, a.title.replace(/^\[[^\]]+\]\s*/, '').slice(0, 300)]);
+  // close every open instance of this exact finding (today's + any lingering earlier day)
+  await q("UPDATE alerts SET status='ack' WHERE kind='crypto' AND status='open' AND dedupe_key LIKE $1", [`${stem}:%`]);
+  revalidatePath('/crypto');
+  revalidatePath('/alerts');
+}
+
+// Re-arm alerting for a previously accepted crypto finding.
+export async function unsuppressCrypto(fd: FormData): Promise<void> {
+  await requireUser();
+  const key = String(fd.get('key') ?? '');
+  if (!key.startsWith('crypto:')) return;
+  await q('DELETE FROM crypto_ack WHERE suppress_key=$1', [key]);
+  revalidatePath('/crypto');
+}
+
 // VEX-style suppression: the finding stays recorded with a justification.
 export async function suppressFinding(fd: FormData): Promise<void> {
   await requireUser();

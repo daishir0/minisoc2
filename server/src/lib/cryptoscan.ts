@@ -35,7 +35,11 @@ export async function scanCrypto(): Promise<number> {
     `SELECT hc.host_id, h.name, hc.kind, hc.vhost, hc.cert_cn, hc.key_algo, hc.key_bits, hc.sig_algo, hc.not_after, hc.protocols, hc.cert_fp, hc.ca_cn, hc.ca_key_algo, hc.ca_key_bits
      FROM host_crypto hc JOIN hosts h ON h.id=hc.host_id WHERE NOT h.disabled`);
   let n = 0;
+  // Accepted findings ("今後は通知しない"): skip any finding whose dedupe stem is listed, so a known/accepted
+  // issue (e.g. a legacy DSA host key) does not re-alert and re-mail every day.
+  const accepted = new Set((await q<{ suppress_key: string }>('SELECT suppress_key FROM crypto_ack')).map((r) => r.suppress_key));
   const fire = async (r: Row, key: string, rule: string, sev: 'critical' | 'high' | 'medium' | 'low', title: string, detail: string) => {
+    if (accepted.has(`crypto:${r.host_id}:${key}:${rule}`)) return;
     await raiseAlert({ kind: 'crypto', severity: sev, hostId: r.host_id, title: `[${r.name}] ${title}`, detail, dedupeKey: `crypto:${r.host_id}:${key}:${rule}:${today}` });
     n++;
   };

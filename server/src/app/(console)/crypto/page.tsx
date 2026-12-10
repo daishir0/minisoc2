@@ -1,8 +1,10 @@
 import { AssetTabs } from '@/components/AssetTabs';
 import { Card } from '@/components/ui';
+import { Masked } from '@/components/Mask';
 import { AlertFocus } from '@/components/AlertFocus';
 import { CryptoTable, type TlsCertRow, type SshKeyRow } from '@/components/CryptoTable';
 import { q } from '@/lib/db';
+import { suppressCryptoAlert, unsuppressCrypto } from '../actions';
 
 // 資産 ▸ 暗号/鍵: fleet-wide TLS certificate & SSH host-key inventory from host_crypto (collected ~daily by
 // the agent from the webserver config, pull hosts contribute SSH keys over SSH). TLS rows are grouped per
@@ -67,10 +69,16 @@ export default async function CryptoPage({ searchParams }: { searchParams: Promi
     file: r.vhost, algo: r.key_algo, bits: r.key_bits, grade: r.grade, scannedAt: new Date(r.scanned_at).toISOString(),
   }));
 
+  // Accepted findings ("今後は通知しない"): listed so they are not invisible-forever, with a one-click 解除.
+  const accepted = await q<{ suppress_key: string; label: string | null; host: string | null; created_at: Date }>(
+    `SELECT a.suppress_key, a.label, h.name AS host, a.created_at
+       FROM crypto_ack a LEFT JOIN hosts h ON h.id=a.host_id
+      ${hostOk ? 'WHERE a.host_id=$1' : ''} ORDER BY a.created_at DESC`, hostOk ? [hostOk] : []);
+
   return (
     <>
       <AssetTabs />
-      <AlertFocus hostId={hostOk} kinds={['crypto']} focus={sp.focus} />
+      <AlertFocus hostId={hostOk} kinds={['crypto']} focus={sp.focus} onSuppress={suppressCryptoAlert} />
       <Card title="暗号/鍵（TLS証明書・SSHホスト鍵）">
         {tls.length === 0 && ssh.length === 0
           ? <p className="text-sm text-muted">暗号/鍵の棚卸しはまだありません（エージェントの次回収集で表示されます。約1日ごとに更新）。</p>
@@ -79,6 +87,23 @@ export default async function CryptoPage({ searchParams }: { searchParams: Promi
               <CryptoTable tls={tls} ssh={ssh} />
             </>)}
       </Card>
+
+      {accepted.length > 0 && (
+        <Card title={`承知済み（今後は通知しない）・${accepted.length}件`}>
+          <p className="mb-3 text-xs text-muted">「今後は通知しない」で受容した暗号事象です。毎日の再通知は止めています（状況が変われば自動で再浮上）。解除すると再び通知対象に戻ります。</p>
+          <ul className="divide-y divide-line">
+            {accepted.map((a) => (
+              <li key={a.suppress_key} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <span className="min-w-0 flex-1 break-words">{a.host && <><Masked kind="host">{a.host}</Masked> · </>}{a.label ?? a.suppress_key}</span>
+                <form action={unsuppressCrypto}>
+                  <input type="hidden" name="key" value={a.suppress_key} />
+                  <button className="btn-ghost text-xs" title="再び通知対象に戻す">解除</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
     </>
   );
 }
