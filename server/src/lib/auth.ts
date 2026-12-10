@@ -6,7 +6,12 @@ import { decrypt, encrypt, randomToken, sha256hex } from './secrets';
 import { generateSecret } from './totp';
 
 const COOKIE = 'minisoc2_session';
-const TTL_DAYS = 14;
+// Sliding expiry: a session stays valid as long as it is used at least once every IDLE_DAYS (renewed on each
+// authenticated request), up to an absolute ABSOLUTE_DAYS from login. The cookie is set for the absolute cap
+// so the browser keeps it across the idle window; the server-side expires_at is what actually enforces idle
+// timeout, so even a long-lived cookie cannot outlive IDLE_DAYS of inactivity.
+const IDLE_DAYS = 14;      // log out after this many days WITHOUT access
+const ABSOLUTE_DAYS = 90;  // hard cap from login, even with continuous use (re-login required after)
 let dummyHash: string | undefined;
 
 export interface User {
@@ -98,7 +103,7 @@ export async function disableTotp(userId: number): Promise<void> {
 
 export async function startSession(userId: number): Promise<void> {
   const token = randomToken();
-  await q("INSERT INTO sessions(token_hash, user_id, expires_at) VALUES ($1,$2, now() + ($3 || ' days')::interval)", [sha256hex(token), userId, String(TTL_DAYS)]);
+  await q("INSERT INTO sessions(token_hash, user_id, expires_at) VALUES ($1,$2, now() + ($3 || ' days')::interval)", [sha256hex(token), userId, String(IDLE_DAYS)]);
   await q('UPDATE admin_users SET last_login_at=now() WHERE id=$1', [userId]);
   await q('DELETE FROM sessions WHERE expires_at < now()');
   (await cookies()).set(COOKIE, token, {
@@ -106,7 +111,7 @@ export async function startSession(userId: number): Promise<void> {
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: TTL_DAYS * 86400,
+    maxAge: ABSOLUTE_DAYS * 86400, // keep the cookie for the absolute cap; the DB expires_at enforces idle timeout
   });
 }
 
@@ -120,7 +125,19 @@ export async function endSession(): Promise<void> {
 export async function currentUser(): Promise<User | null> {
   const t = (await cookies()).get(COOKIE)?.value;
   if (!t) return null;
-  return q1<User>('SELECT u.id, u.email FROM sessions s JOIN admin_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at > now()', [sha256hex(t)]);
+  const h = sha256hex(t);
+  const u = await q1<User>('SELECT u.id, u.email FROM sessions s JOIN admin_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at > now()', [h]);
+  if (u) {
+    // Sliding renewal: push expires_at out to now()+IDLE_DAYS, capped at created_at+ABSOLUTE_DAYS. Throttled —
+    // only writes once it has dropped under (IDLE_DAYS-1) days remaining, so at most ~once/day per session, not
+    // on every request. A DB write here is fine in a Server Component; we never touch the cookie (set for the
+    // absolute cap at login already), which keeps this safe to call during render.
+    await q(
+      `UPDATE sessions SET expires_at = LEAST(created_at + interval '${ABSOLUTE_DAYS} days', now() + interval '${IDLE_DAYS} days')
+       WHERE token_hash=$1 AND expires_at > now() AND expires_at < now() + interval '${IDLE_DAYS - 1} days'`,
+      [h]);
+  }
+  return u;
 }
 
 // Keep only a safe same-site path (leading single slash, not a protocol-relative "//", not the auth pages)
