@@ -62,6 +62,16 @@ export async function resetUserPassword(id: number, password: string): Promise<{
   return { ok: true };
 }
 
+// Change a user's login email. Validated and deduplicated like addUser (the email must not collide with another
+// user). Password, TOTP enrolment and active sessions are unaffected — email is not part of the session lookup.
+export async function changeUserEmail(id: number, email: string): Promise<{ ok?: true; error?: string }> {
+  const e = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return { error: '正しいメールアドレスを入力してください。' };
+  if (await q1('SELECT 1 FROM admin_users WHERE email=$1 AND id<>$2', [e, id])) return { error: 'そのメールアドレスは既に登録されています。' };
+  await q('UPDATE admin_users SET email=$2 WHERE id=$1', [id, e]);
+  return { ok: true };
+}
+
 export interface LoginResult {
   id: number;
   totpEnabled: boolean;

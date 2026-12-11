@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { randomUUID } from 'node:crypto';
-import { disableTotp, enableTotp, getTotp, requireUser, startTotpSecret, addUser as authAddUser, deleteUser as authDeleteUser, resetUserPassword as authResetPw, countUsers } from '@/lib/auth';
+import { disableTotp, enableTotp, getTotp, requireUser, startTotpSecret, addUser as authAddUser, deleteUser as authDeleteUser, resetUserPassword as authResetPw, changeUserEmail as authChangeEmail, countUsers } from '@/lib/auth';
 import { verifyTotp } from '@/lib/totp';
 import { pollPull, safePath } from '@/lib/pullssh';
 import { recordEvent } from '@/lib/events';
@@ -645,6 +645,18 @@ export async function resetUserPasswordAction(fd: FormData): Promise<void> {
   await opsEvent(`ユーザーのパスワードを再設定：id=${id}`);
   revalidatePath('/settings');
   redirect('/settings?user=pwreset');
+}
+
+export async function changeUserEmailAction(fd: FormData): Promise<void> {
+  await requireUser();
+  const id = Number(fd.get('id'));
+  if (!Number.isInteger(id)) return;
+  const email = String(fd.get('email') ?? '');
+  const r = await authChangeEmail(id, email);
+  if (r.error) redirect('/settings?user=emailerr');
+  await opsEvent(`ユーザーのメールを変更：id=${id} → ${email.trim().toLowerCase()}`);
+  revalidatePath('/settings');
+  redirect('/settings?user=emailchanged');
 }
 
 export async function saveTask(fd: FormData): Promise<void> {

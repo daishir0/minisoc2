@@ -7,11 +7,12 @@ import { otpauthURL } from '@/lib/totp';
 import { getMail, getPolicy, type SevLevel } from '@/lib/settings';
 import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
-import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction } from '../actions';
+import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction } from '../actions';
 
 const USER_MSG: Record<string, string> = {
   deleted: 'ユーザーを削除しました。', pwreset: 'パスワードを再設定しました（対象ユーザーは次回ログインから新パスワード）。',
   self: '自分自身は削除できません。', last: '最後の管理者は削除できません。', pwerr: 'パスワードは8文字以上にしてください。',
+  emailchanged: 'メールアドレスを変更しました。', emailerr: 'メールアドレスが不正か、既に使われています。',
 };
 
 // The action-line options, with the cumulative "how many findings this would make actionable" shown inline
@@ -114,7 +115,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       </Card>
       <Card title="ユーザー管理">
         <p className="mb-3 text-sm text-muted">ログインできる管理者です。<b>全員が同じ権限（管理者）</b>で、各自が自分のメール・パスワード・2段階認証を持ちます。操作は「変化の履歴（運用の記録）」に実行者付きで残ります。</p>
-        {userMsg && USER_MSG[userMsg] && <p className={`mb-3 text-sm ${['self', 'last', 'pwerr'].includes(userMsg) ? 'text-red-600' : 'text-green-600'}`}>{USER_MSG[userMsg]}</p>}
+        {userMsg && USER_MSG[userMsg] && <p className={`mb-3 text-sm ${['self', 'last', 'pwerr', 'emailerr'].includes(userMsg) ? 'text-red-600' : 'text-green-600'}`}>{USER_MSG[userMsg]}</p>}
         <div className="overflow-x-auto">
           <table className="tbl"><thead><tr><th>メール</th><th>2FA</th><th>最終ログイン</th><th>操作</th></tr></thead><tbody>
             {users.map((uu) => (
@@ -124,6 +125,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 <td className="whitespace-nowrap text-xs text-muted">{uu.last_login_at ? new Date(uu.last_login_at).toLocaleString('ja-JP') : '未ログイン'}</td>
                 <td>
                   <div className="flex flex-wrap items-center gap-2">
+                    <form action={changeUserEmailAction} className="flex items-center gap-1">
+                      <input type="hidden" name="id" value={uu.id} />
+                      <input name="email" type="email" className="input h-7 w-48 text-xs" defaultValue={uu.email} autoComplete="off" aria-label="メールアドレスを変更" />
+                      <button className="btn-ghost text-xs">メール変更</button>
+                    </form>
                     <form action={resetUserPasswordAction} className="flex items-center gap-1">
                       <input type="hidden" name="id" value={uu.id} />
                       <input name="password" type="text" className="input h-7 w-36 text-xs" placeholder="新しいパスワード" autoComplete="off" />
