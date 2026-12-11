@@ -194,6 +194,19 @@ export async function rematchAllHosts(): Promise<{ n: number }> {
   return { n: r.length };
 }
 
+// One-click fleet refresh: request a fresh collection from every agent host (new inventory auto-rematches on
+// ingest) AND schedule a re-match of every host (covers pull hosts and feed-only changes with no new data).
+// Combines 今すぐ収集＋再照合, which had no useful reason to be separate buttons.
+export async function refreshAllHosts(): Promise<{ collected: number; rematched: number }> {
+  await requireUser();
+  const hosts = await q<{ id: string }>("UPDATE hosts SET collect_requested=true WHERE kind<>'pull' AND NOT disabled RETURNING id");
+  for (const h of hosts) await q('SELECT pg_notify($1, $2)', ['agent_cmd', `${h.id}:collect`]);
+  const r = await q<{ id: string }>('UPDATE hosts SET needs_match=true WHERE NOT disabled AND baseline_done RETURNING id');
+  await opsEvent(`全ホストを更新：収集要求 ${hosts.length}台・再照合 ${r.length}台`);
+  revalidatePath('/hosts');
+  return { collected: hosts.length, rematched: r.length };
+}
+
 // Push a "self-update now" to a connected host: the agent fetches the latest signed build and runs it
 // (ed25519-verified, same as the scheduled path). Offline hosts update on their next hourly run anyway.
 export async function pushUpdate(fd: FormData): Promise<void> {
