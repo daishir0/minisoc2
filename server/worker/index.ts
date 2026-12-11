@@ -468,6 +468,37 @@ async function diskGuard() {
   }
 }
 
+// Per-host storage-pressure alert: any monitored host's filesystem at/above diskUsageAlertPercent raises a
+// self-clearing kind='disk' alert (immediate mail + 資産▸ストレージ red badge). dedupe is stable per
+// host+mount (diskusage:<host>:<mount>) so it alerts/mails once; on recovery (with 5-point hysteresis so it
+// never flaps) the row is deleted, which both clears the badge and re-arms it for a future crossing.
+async function scanDisk() {
+  const policy = await getPolicy();
+  const thr = Math.min(99, Math.max(50, policy.diskUsageAlertPercent || 90));
+  const gb = (kb: number) => { const g = kb / 1024 / 1024; return g >= 10 ? `${Math.round(g)}GB` : `${g.toFixed(1)}GB`; };
+  const rows = await q<{ host_id: string; name: string; mount: string; total_kb: string; used_kb: string }>(
+    `SELECT hd.host_id, h.name, hd.mount, hd.total_kb, hd.used_kb
+       FROM host_disk hd JOIN hosts h ON h.id=hd.host_id
+      WHERE NOT h.disabled AND hd.total_kb > 0`);
+  for (const r of rows) {
+    const total = Number(r.total_kb), used = Number(r.used_kb);
+    if (!total) continue;
+    const pct = Math.round((used * 100) / total);
+    const key = `diskusage:${r.host_id}:${r.mount}`;
+    if (pct >= thr) {
+      const raised = await raiseAlert({
+        kind: 'disk', severity: 'high', hostId: r.host_id,
+        title: `[${r.name}] ストレージ逼迫：${r.mount} ${pct}%`,
+        detail: `${r.mount}：使用率 ${pct}%（使用 ${gb(used)} / 全体 ${gb(total)}、しきい値 ${thr}%）。空き容量の確保を検討してください。`,
+        dedupeKey: key,
+      });
+      if (raised) await recordEvent({ hostId: r.host_id, kind: 'health', important: true, title: `${r.name}：ストレージ逼迫 ${r.mount} ${pct}%` });
+    } else if (pct < thr - 5) {
+      await q("DELETE FROM alerts WHERE kind='disk' AND dedupe_key=$1", [key]);
+    }
+  }
+}
+
 // Once a day: sources and rules whose volume yesterday was 3x+ their 7-day average.
 async function logSpikes() {
   const y = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
@@ -650,6 +681,7 @@ async function tick(n: number) {
     ['watchUpstreamFix', watchUpstreamFix, 180],
     ['watchLifecycle', watchLifecycle, 5],
     ['diskGuard', diskGuard, 10],
+    ['scanDisk', scanDisk, 30],
     ['logSpikes', logSpikes, 30],
     ['webDaily', webDaily, 30],
     ['procScan', async () => { const n = await scanProcesses(); if (n) log(`procScan: ${n} alerts`); }, 5],

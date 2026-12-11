@@ -26,6 +26,7 @@ export interface PolicySettings {
   fullRematchHour: number; // local hour for the daily re-match of all inventories
   logRetentionDays: number; // raw logs; aggregates are kept forever
   diskGuardPercent: number; // stop storing raw logs above this disk usage
+  diskUsageAlertPercent: number; // 監視対象ホストのストレージ使用率がこの%以上で「逼迫」アラート（赤・メール）
   ignoreIps: string[]; // log rules never alert for these source IPs (monitoring, own servers)
   digestHour: number; // daily summary mail (server time); -1 = off
   osvCacheHours: number;
@@ -48,7 +49,7 @@ export const DEFAULT_MAIL: MailSettings = {
 };
 
 export const DEFAULT_POLICY: PolicySettings = {
-  screenLevel: 'critical', mailLevel: 'critical', watchAlwaysImmediate: false, notifyKev: true, staleHours: 26, fullRematchHour: 6, logRetentionDays: 30, diskGuardPercent: 90, ignoreIps: [], digestHour: 8, osvCacheHours: 20, defaultAllowedIps: [],
+  screenLevel: 'critical', mailLevel: 'critical', watchAlwaysImmediate: false, notifyKev: true, staleHours: 26, fullRematchHour: 6, logRetentionDays: 30, diskGuardPercent: 90, diskUsageAlertPercent: 90, ignoreIps: [], digestHour: 8, osvCacheHours: 20, defaultAllowedIps: [],
   webReqFloor: 300, web4xxFloor: 300, web5xxFloor: 30, webSpikeMult: 3, webTransferMB: 300, fail2banBanFloor: 20,
   certExpiryDays: 7,
   aideFileMax: 8000,

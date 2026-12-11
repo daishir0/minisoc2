@@ -4,6 +4,7 @@ import { Card } from '@/components/ui';
 import { Masked } from '@/components/Mask';
 import { StorageGraph, type StorageMount } from '@/components/StorageGraph';
 import { q } from '@/lib/db';
+import { getPolicy } from '@/lib/settings';
 
 // 資産 ▸ ストレージ: per-host mounted-filesystem usage from host_disk (latest) + disk_daily (trend). A host
 // is chosen with the shared third-level host switcher (?host=); with none chosen, a fleet overview lists
@@ -35,17 +36,18 @@ export default async function StoragePage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : undefined;
   const hosts = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
+  const threshold = Math.min(99, Math.max(50, (await getPolicy()).diskUsageAlertPercent || 90));
 
   return (
     <>
       <AssetTabs />
       <div className="my-3"><HostSubTabs hosts={hosts} /></div>
-      {hostOk ? await HostView(hostOk) : await FleetView()}
+      {hostOk ? await HostView(hostOk, threshold) : await FleetView(threshold)}
     </>
   );
 }
 
-async function HostView(hostId: string) {
+async function HostView(hostId: string, threshold: number) {
   const latest = await q<{ mount: string; fstype: string; total_kb: string; used_kb: string; avail_kb: string; scanned_at: Date }>(
     'SELECT mount, fstype, total_kb, used_kb, avail_kb, scanned_at FROM host_disk WHERE host_id=$1 ORDER BY total_kb DESC', [hostId]);
   const daily = await q<{ day: Date; mount: string; total_kb: string; used_kb: string }>(
@@ -81,13 +83,14 @@ async function HostView(hostId: string) {
   return (
     <Card title="ストレージ">
       <p className="mb-3 text-sm">対象ホスト：<span className="font-medium"><Masked kind="host">{name}</Masked></span></p>
-      <p className="mb-3 text-xs text-muted">マウント別の使用率（🟢&lt;70% ／ 🟡70–90% ／ 🔴≥90%）と、日次の推移・満杯予測です。約1日ごとに更新します。</p>
-      <StorageGraph mounts={mounts} scannedAt={scannedAt} />
+      <p className="mb-3 text-xs text-muted">マウント別の使用率（🔴≥{threshold}%＝逼迫・アラート／🟡≥{Math.max(1, threshold - 20)}%／🟢それ未満）と、日次の推移・満杯予測です。約1日ごとに更新します。</p>
+      <StorageGraph mounts={mounts} scannedAt={scannedAt} threshold={threshold} />
     </Card>
   );
 }
 
-async function FleetView() {
+async function FleetView(threshold: number) {
+  const red = threshold, amber = Math.max(1, threshold - 20);
   const rows = await q<{ host_id: string; name: string; mount: string; total_kb: string; used_kb: string }>(
     `SELECT hd.host_id, h.name, hd.mount, hd.total_kb, hd.used_kb
        FROM host_disk hd JOIN hosts h ON h.id=hd.host_id
@@ -102,8 +105,8 @@ async function FleetView() {
   }
   const list = [...worst.entries()].map(([id, v]) => ({ id, ...v })).sort((a, b) => b.pct - a.pct);
   const GB = (kb: number) => { const g = kb / 1024 / 1024; return g >= 10 ? `${Math.round(g)}GB` : `${g.toFixed(1)}GB`; };
-  const tone = (p: number) => (p >= 90 ? 'bg-red-500' : p >= 70 ? 'bg-amber-500' : 'bg-emerald-500');
-  const tcol = (p: number) => (p >= 90 ? 'text-red-600 dark:text-red-400' : p >= 70 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400');
+  const tone = (p: number) => (p >= red ? 'bg-red-500' : p >= amber ? 'bg-amber-500' : 'bg-emerald-500');
+  const tcol = (p: number) => (p >= red ? 'text-red-600 dark:text-red-400' : p >= amber ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400');
 
   return (
     <Card title="ストレージ（全ホスト）">

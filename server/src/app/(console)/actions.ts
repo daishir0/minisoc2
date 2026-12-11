@@ -79,6 +79,7 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
     fullRematchHour: num('fullRematchHour', 0, 23, cur.fullRematchHour),
     logRetentionDays: num('logRetentionDays', 1, 3650, cur.logRetentionDays),
     diskGuardPercent: num('diskGuardPercent', 50, 99, cur.diskGuardPercent),
+    diskUsageAlertPercent: num('diskUsageAlertPercent', 50, 99, cur.diskUsageAlertPercent ?? 90),
     digestHour: num('digestHour', -1, 23, cur.digestHour ?? 8),
     ignoreIps: String(fd.get('ignoreIps') ?? '').split(/[\s,]+/).map((x) => x.trim()).filter((x) => /^[0-9a-fA-F:.]+$/.test(x)).slice(0, 200),
     osvCacheHours: num('osvCacheHours', 1, 168, cur.osvCacheHours),

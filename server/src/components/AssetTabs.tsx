@@ -12,7 +12,7 @@ export async function AssetTabs() {
     <SubTabs tabs={[
       { href: '/hosts', label: 'ホスト' },
       { href: '/processes', label: 'プロセス' },
-      { href: '/storage', label: 'ストレージ' },
+      { href: '/storage', label: 'ストレージ', badge: c.diskRed, tone: 'red' },
       { href: '/crypto', label: '暗号/鍵', badge: c.cryptoIssues, tone: 'amber' },
       { href: '/sbom', label: 'SBOM' },
     ]} />

@@ -83,6 +83,11 @@ function urgentWording(host: string, kind: string, rep?: { dedupe_key: string; t
     // The disk alert fires on BOTH crossing: paused (逼迫) and resumed (復旧). dedupe_key is `disk:<paused>:…`,
     // so `disk:false` (or a 再開/下回 title) is the recovery — word it as recovery, not as a shortage.
     case 'disk': {
+      // Per-host storage-pressure alert (資産▸ストレージ): a monitored host's filesystem crossed the usage
+      // threshold. Distinct from the minisoc2 server's own raw-log guard (disk:true/false below).
+      if (rep && /^diskusage:/.test(rep.dedupe_key)) {
+        return { reason: `${host} でストレージ逼迫`, sentence: `${host} のストレージ使用率がしきい値を超えました（詳細は下記）。空き容量の確保をご検討ください。`, actsOnHost: true, label: 'ストレージ逼迫' };
+      }
       const recovered = !!rep && (/^disk:false/.test(rep.dedupe_key) || /再開|下がった|下回/.test(rep.title));
       return recovered
         ? { reason: `${host} でディスク逼迫が解消`, sentence: `${host} のディスク使用率が上限を下回り、生ログの保存を再開しました（逼迫は解消）。`, actsOnHost: true, label: 'ディスク復旧' }
@@ -124,8 +129,12 @@ function urgentLink(kind: string, hostId: string | null, url: string, rep?: { id
       : `${url}/changes${hostId ? `${q}&imp=1` : ''}`;
     case 'baseline': case 'scan': return `${url}/integrity${q}`;
     case 'feed': return `${url}/settings`;
-    default: return hostId ? `${url}/hosts/${hostId}` : `${url}/`; // stale/disk/agent: host overview is correct
+    // Per-host storage-pressure alert → the ストレージ page focused on this host; the server's raw-log guard
+    // (disk:true/false, host-less) falls through to the default.
+    case 'disk': if (rep && /^diskusage:/.test(rep.dedupe_key) && hostId) return `${url}/storage${q}`; break;
+    default: break;
   }
+  return hostId ? `${url}/hosts/${hostId}` : `${url}/`; // stale/disk(guard)/agent: host overview is correct
 }
 const KIND_LABEL: Record<string, string> = { state: 'ホスト状態の変化', log: 'ログ脅威', stale: '報告停止', disk: 'ディスク逼迫', agent: 'エージェント異常', baseline: '基準線', feed: '脅威フィード', proc: '不審なプロセス', crypto: '暗号/証明書', netconn: '不審な通信先', incident: '相関インシデント', scan: '収集カバレッジ' };
 

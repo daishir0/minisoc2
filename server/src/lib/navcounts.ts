@@ -17,6 +17,7 @@ export interface NavCounts {
   logThreat: number;    // log threats in the last 24h (ログ脅威 sub-tab)
   fileChange: number;   // un-acked CRITICAL file changes (identity/keys/sudoers) in the recent window (ファイル改ざん sub-tab)
   cryptoIssues: number; // open crypto/TLS alerts (資産 ▸ 暗号/鍵 sub-tab badge)
+  diskRed: number;      // open storage-pressure alerts (資産 ▸ ストレージ sub-tab badge)
   netconn: number;      // open 不審な通信先 hits (脅威 ▸ 不審な通信先)
   incident: number;     // open 相関インシデント (脅威 ▸ 相関)
   // Top-level 脅威 badge = the SUM of the 脅威 section's sub-tab badges, so the headline number always equals
@@ -28,7 +29,7 @@ export interface NavCounts {
 
 export async function navCounts(): Promise<NavCounts> {
   const policy = await getPolicy();
-  const [r] = await q<{ d: string; s: string; v: string; l: string; f: string; c: string; nc: string; inc: string }>(
+  const [r] = await q<{ d: string; s: string; v: string; l: string; f: string; c: string; nc: string; inc: string; dr: string }>(
     `SELECT
        (SELECT count(*) FROM alerts WHERE status='open' AND ${IMPORTANT_ALERT}) AS d,
        (SELECT count(*) FROM hosts WHERE stale_alerted AND NOT disabled) AS s,
@@ -37,13 +38,14 @@ export async function navCounts(): Promise<NavCounts> {
        (SELECT count(*) FROM host_file_day WHERE day > current_date - 30 AND sev='critical' AND acked_at IS NULL) AS f,
        (SELECT count(*) FROM alerts WHERE kind='crypto' AND status='open') AS c,
        (SELECT count(*) FROM alerts WHERE kind='netconn' AND status='open') AS nc,
-       (SELECT count(*) FROM alerts WHERE kind='incident' AND status='open') AS inc`,
+       (SELECT count(*) FROM alerts WHERE kind='incident' AND status='open') AS inc,
+       (SELECT count(*) FROM alerts WHERE kind='disk' AND status='open' AND dedupe_key LIKE 'diskusage:%') AS dr`,
   );
   const detectAlerts = Number(r?.d ?? 0), vuln = Number(r?.v ?? 0), logThreat = Number(r?.l ?? 0);
   const fileChange = Number(r?.f ?? 0), netconn = Number(r?.nc ?? 0), incident = Number(r?.inc ?? 0);
   return {
     detectAlerts, staleHosts: Number(r?.s ?? 0), vuln, logThreat, fileChange,
-    cryptoIssues: Number(r?.c ?? 0), netconn, incident,
+    cryptoIssues: Number(r?.c ?? 0), diskRed: Number(r?.dr ?? 0), netconn, incident,
     // Mirror ExploreTabs: the badges shown there are vuln・logThreat・netconn・incident・detectAlerts・fileChange.
     threatTotal: vuln + logThreat + netconn + incident + detectAlerts + fileChange,
   };
