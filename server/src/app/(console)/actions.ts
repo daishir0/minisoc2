@@ -342,6 +342,58 @@ export async function unsuppressCrypto(fd: FormData): Promise<void> {
   revalidatePath('/crypto');
 }
 
+// Accept a suspicious-process / execution-drift finding ("今後は通知しない（承知）"): record its pid- and
+// day-independent stem so the scans stop raising it, and close every open instance. Covers both the
+// procscan rules (proc:<host>:<rule>:<id>:<date>) and drift (drift:<host>:<exe>, no date).
+const PROC_RULES = ['reverse-shell', 'miner', 'exec-from-tmp', 'deleted-exe', 'cpu-pegged', 'mem-leak'];
+export async function suppressProcAlert(fd: FormData): Promise<void> {
+  const u = await requireUser();
+  const id = String(fd.get('id') ?? '');
+  if (!/^\d+$/.test(id)) return;
+  const a = await q1<{ host_id: string | null; title: string; detail: string | null; dedupe_key: string }>(
+    "SELECT host_id, title, detail, dedupe_key FROM alerts WHERE id=$1 AND kind='proc'", [id]);
+  if (!a || !a.host_id) return;
+  // Re-derive the pid-/day-independent stem the scans use, so suppression works on BOTH the new identity-based
+  // keys (proc:<host>:<rule>:<identity>:<date>) and any older pid-based ones still open.
+  let stem: string; let rule = ''; let identity = '';
+  if (a.dedupe_key.startsWith('drift:')) {
+    stem = a.dedupe_key.replace(/:\d{4}-\d{2}-\d{2}$/, ''); // drift:<host>:<exe> (no date)
+    identity = stem.replace(/^drift:[0-9a-f-]+:/, '');
+  } else {
+    rule = PROC_RULES.find((r) => a.dedupe_key.includes(`:${r}`)) ?? '';
+    const exe = (a.detail?.match(/｜exe\s+([^\n｜]+)/)?.[1] ?? '').trim();
+    const cmdTok = (a.title.match(/：\s*(\S+?)\s*（pid/)?.[1] ?? '').trim();
+    identity = (exe && exe !== '(不明)' ? exe : cmdTok).slice(0, 200);
+    stem = `proc:${a.host_id}:${rule}:${identity}`;
+  }
+  if (!identity) return;
+  await q(
+    `INSERT INTO proc_ack(suppress_key, host_id, label, created_by) VALUES ($1,$2,$3,$4)
+     ON CONFLICT (suppress_key) DO UPDATE SET label=EXCLUDED.label, created_at=now()`,
+    [stem, a.host_id, a.title.replace(/^\[[^\]]+\]\s*/, '').slice(0, 300), u.email]);
+  // Close every open instance of this finding — the new stem, plus older pid-based rows for the same host +
+  // rule + identity (matched via detail/title), so a lingering daily re-fire is cleared too.
+  if (a.dedupe_key.startsWith('drift:')) {
+    await q("UPDATE alerts SET status='ack' WHERE kind='proc' AND status='open' AND dedupe_key=$1", [stem]);
+  } else {
+    await q(
+      `UPDATE alerts SET status='ack' WHERE kind='proc' AND status='open' AND host_id=$1
+         AND dedupe_key LIKE $2 AND (dedupe_key LIKE $3 OR detail LIKE $4 OR title LIKE $5)`,
+      [a.host_id, `%:${rule}%`, `${stem}:%`, `%exe ${identity}%`, `%${identity}%`]);
+  }
+  revalidatePath('/processes');
+  revalidatePath('/alerts');
+}
+
+// Re-arm alerting for a previously accepted process finding.
+export async function unsuppressProc(fd: FormData): Promise<void> {
+  await requireUser();
+  const key = String(fd.get('key') ?? '');
+  if (!/^(proc|drift):/.test(key)) return;
+  await q('DELETE FROM proc_ack WHERE suppress_key=$1', [key]);
+  revalidatePath('/processes');
+}
+
 // VEX-style suppression: the finding stays recorded with a justification.
 export async function suppressFinding(fd: FormData): Promise<void> {
   await requireUser();

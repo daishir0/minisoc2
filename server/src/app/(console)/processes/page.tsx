@@ -1,10 +1,12 @@
 import { AssetTabs } from '@/components/AssetTabs';
 import { HostSubTabs } from '@/components/HostSubTabs';
 import { Card } from '@/components/ui';
+import { Masked } from '@/components/Mask';
 import { AlertFocus } from '@/components/AlertFocus';
 import { ProcessDashboard } from '@/components/ProcessDashboard';
 import { PromptPicker, type PickRow } from '@/components/PromptPicker';
 import { q } from '@/lib/db';
+import { suppressProcAlert, unsuppressProc } from '../actions';
 
 // 資産 ▸ プロセス: per-host process dashboard (ps inventory + memory/CPU time series + per-PID trend),
 // with suspicious processes surfaced. Data from the host_proc snapshots the agent / pull collection stores.
@@ -27,12 +29,17 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
     const exe = a.dedupe_key.replace(/^drift:[0-9a-f-]+:/, '');
     return { id: a.id, hostId: a.host_id, host: a.host, address: a.address, label: exe, exe };
   });
+  // Accepted process findings ("今後は通知しない") so they are not invisible-forever, with a one-click 解除.
+  const accepted = await q<{ suppress_key: string; label: string | null; host: string | null; created_at: Date }>(
+    `SELECT a.suppress_key, a.label, h.name AS host, a.created_at
+       FROM proc_ack a LEFT JOIN hosts h ON h.id=a.host_id
+      ${hostOk ? 'WHERE a.host_id=$1' : ''} ORDER BY a.created_at DESC`, hostOk ? [hostOk] : []);
 
   return (
     <>
       <AssetTabs />
       <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
-      <AlertFocus hostId={hostOk} kinds={['proc']} focus={sp.focus} />
+      <AlertFocus hostId={hostOk} kinds={['proc']} focus={sp.focus} onSuppress={suppressProcAlert} />
       {drift.length > 0 && (
         <Card title="初見バイナリ（実行ドリフト）">
           <p className="mb-3 text-xs text-muted">このホストで過去に実行されたことのない実行ファイルです（ベースライン比較）。ドロッパ・マイナー・改ざんの可能性。対象をチェックしてREAD-ONLY調査プロンプトを生成できます。</p>
@@ -47,6 +54,23 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
               <ProcessDashboard hosts={hosts} host={hostOk ?? hosts[0]?.id ?? ''} />
             </>)}
       </Card>
+
+      {accepted.length > 0 && (
+        <Card title={`承知済み（今後は通知しない）・${accepted.length}件`}>
+          <p className="mb-3 text-xs text-muted">「今後は通知しない」で受容したプロセス事象です（例：更新後に残った削除済みバイナリ）。毎日の再通知は止めています。解除すると再び通知対象に戻ります。</p>
+          <ul className="divide-y divide-line">
+            {accepted.map((a) => (
+              <li key={a.suppress_key} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <span className="min-w-0 flex-1 break-words">{a.host && <><Masked kind="host">{a.host}</Masked> · </>}{a.label ?? a.suppress_key}</span>
+                <form action={unsuppressProc}>
+                  <input type="hidden" name="key" value={a.suppress_key} />
+                  <button className="btn-ghost text-xs" title="再び通知対象に戻す">解除</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
     </>
   );
 }

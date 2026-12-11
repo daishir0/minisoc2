@@ -13,6 +13,9 @@ export async function scanDrift(): Promise<number> {
     `SELECT h.id, h.name FROM hosts h WHERE NOT h.disabled
        AND EXISTS (SELECT 1 FROM host_proc p WHERE p.host_id=h.id AND p.exe IS NOT NULL AND p.exe<>'')`);
   let n = 0;
+  // Accepted findings ("今後は通知しない"): a first-seen binary a user has marked known/benign stays silent
+  // even if the baseline is later reset. Shares the proc_ack store with the suspicious-process scan.
+  const accepted = new Set((await q<{ suppress_key: string }>('SELECT suppress_key FROM proc_ack')).map((r) => r.suppress_key));
   for (const h of hosts) {
     const latest = (await q<{ t: Date }>(`SELECT max(scanned_at) t FROM host_proc WHERE host_id=$1`, [h.id]))[0]?.t;
     if (!latest) continue;
@@ -28,6 +31,7 @@ export async function scanDrift(): Promise<number> {
     }
     if (seeding) continue;
     for (const exe of fresh) {
+      if (accepted.has(`drift:${h.id}:${exe}`)) continue;
       const risky = RISKY.test(exe) || exe.endsWith('(deleted)');
       await raiseAlert({
         kind: 'proc', severity: risky ? 'high' : 'medium', hostId: h.id,
