@@ -7,7 +7,9 @@ import { otpauthURL } from '@/lib/totp';
 import { getMail, getPolicy, type SevLevel } from '@/lib/settings';
 import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
-import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction } from '../actions';
+import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction } from '../actions';
+import { listPasskeys } from '@/lib/webauthn';
+import { PasskeyManager } from '@/components/PasskeyManager';
 
 const USER_MSG: Record<string, string> = {
   deleted: 'ユーザーを削除しました。', pwreset: 'パスワードを再設定しました（対象ユーザーは次回ログインから新パスワード）。',
@@ -60,6 +62,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const user = await currentUser();
   const users = await listUsers();
   const totp = user ? await getTotp(user.id) : { enabled: false, secret: '' };
+  const passkeys = user ? await listPasskeys(user.id) : [];
   const qrSvg = totpState === 'setup' && user && totp.secret && !totp.enabled
     ? await QRCode.toString(otpauthURL(user.email, totp.secret), { type: 'svg', margin: 1, width: 192 })
     : '';
@@ -191,6 +194,27 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <button className="btn">2段階認証を設定する</button>
           </form>
         )}
+      </Card>
+      <Card title="パスキー（WebAuthn / FIDO2）">
+        <p className="mb-3 text-sm text-muted">
+          指紋・顔・PIN・物理キーでログインできる、フィッシング耐性のある認証です。パスワードに加えて利用でき、端末ごと（スマホ・PC・セキュリティキー）に複数登録できます。{user ? <>対象：<b>{user.email}</b></> : null}
+        </p>
+        <p className="mb-3 text-xs text-muted">パスワードは<b>復旧用に残ります</b>（パスキーを無くしてもログイン不能になりません）。パスキーを1つ以上登録すれば、2段階認証（TOTP）は任意です。</p>
+        {passkeys.length > 0 ? (
+          <ul className="mb-3 divide-y divide-line">
+            {passkeys.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                <span className="font-medium">🔑 {p.device_name || 'パスキー'}</span>
+                <span className="text-xs text-muted">登録 {new Date(p.created_at).toLocaleDateString('ja-JP')}{p.last_used_at ? `・最終 ${new Date(p.last_used_at).toLocaleDateString('ja-JP')}` : '・未使用'}</span>
+                <form action={deletePasskeyAction} className="ml-auto">
+                  <input type="hidden" name="id" value={p.id} />
+                  <button className="btn-ghost text-xs text-red-600">削除</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mb-3 text-sm text-muted">まだパスキーは登録されていません。</p>}
+        <PasskeyManager />
       </Card>
     </div>
     </>
