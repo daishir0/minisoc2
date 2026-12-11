@@ -25,7 +25,7 @@ export function FleetOps() {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={run} disabled={pending} className="btn-ghost disabled:opacity-60" title="全ホストに最新の収集を要求し、取得済みインベントリも含めて全ホストを再判定します">
-        {pending ? '更新中…' : '全ホスト 今すぐ更新'}
+        {pending ? '収集・再照合中…' : '全ホスト 今すぐ収集・再照合'}
       </button>
       {msg && <span className="text-xs text-green-600">{msg}</span>}
     </div>
