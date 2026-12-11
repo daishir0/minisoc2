@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { startAuthentication } from '@simplewebauthn/browser';
+import { passkeyError } from '@/lib/passkeyError';
 
 // "パスキーでログイン" button for the login page — runs the WebAuthn assertion ceremony against the API and,
 // on success, follows the returned next URL. Usernameless: the browser offers any passkey registered for
@@ -21,8 +22,7 @@ export function PasskeyLogin({ next }: { next?: string }) {
       if (!v.ok || !vj.ok) throw new Error(vj.error || '認証に失敗しました。');
       window.location.href = vj.next || '/';
     } catch (e) {
-      const name = (e as { name?: string })?.name;
-      setErr(name === 'NotAllowedError' || name === 'AbortError' ? 'パスキーの入力がキャンセルされました。' : ((e as Error)?.message || 'パスキーでのログインに失敗しました。'));
+      setErr(passkeyError(e, '認証'));
     } finally { setBusy(false); }
   }
   return (

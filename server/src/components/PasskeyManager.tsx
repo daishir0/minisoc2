@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
+import { passkeyError } from '@/lib/passkeyError';
 
 // "パスキーを追加" button for Settings — runs the WebAuthn registration ceremony for the logged-in user,
 // naming the authenticator, then reloads so the new passkey appears in the list.
@@ -23,8 +24,7 @@ export function PasskeyManager() {
       if (!v.ok || !vj.ok) throw new Error(vj.error || '登録に失敗しました。');
       setMsg('パスキーを登録しました。'); setTimeout(() => window.location.reload(), 800);
     } catch (e) {
-      const nm = (e as { name?: string })?.name;
-      setErr(nm === 'NotAllowedError' || nm === 'AbortError' ? '登録がキャンセルされました。' : ((e as Error)?.message || '登録に失敗しました。'));
+      setErr(passkeyError(e, '登録'));
     } finally { setBusy(false); }
   }
   return (
