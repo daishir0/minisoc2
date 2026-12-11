@@ -91,6 +91,13 @@ export function logViewPrompt(c: LogViewCtx): string {
     ? `反復メッセージ上位（UUID/数値は正規化）・エラーか正常ログか・該当サービスの NRestarts と稼働状態・クラッシュ/再起動の有無。`
     : `内訳を分解し、正規の活動か異常かを実データで切り分ける（上位の送信元・対象・メッセージ）。`;
   const sample = c.sample.slice(0, 40);
+  // The full window the investigator MUST pull and examine — the whole viewed day (past ~1 day), not the
+  // handful of lines on screen. Without a day filter, fall back to the last 24 hours.
+  const periodLabel = c.day ? `対象日 ${c.day} の全量（${c.day} 00:00〜23:59）` : '直近24時間の全量';
+  const srcPath = c.source ? c.source.replace(/^file:/, '') : '';
+  const fetchHint = kind === 'journal'
+    ? `journalctl で ${periodLabel} を抽出して全件を確認する（例：\`journalctl --since "${c.day ?? 'YYYY-MM-DD'} 00:00" --until "${c.day ?? 'YYYY-MM-DD'} 23:59"\`、対象ユニットがあれば \`-u <unit>\`。読み取りのみ）。`
+    : `ホスト上の対象ログファイル（${srcPath || '該当ソースのログファイル'}）を、ローテーション済み・\`.gz\` も含めて ${periodLabel} ぶん読み取り、全行を対象に数える（例：\`zcat -f <ログ>*\` を対象日の日付表記で抽出。アクセスログの日付表記（例 10/Dec/2026）に合わせること）。${c.vhost ? `サイト「${c.vhost}」に対応するログに限定する。` : ''}`;
   const lines = [
     `あなたはホスト「${c.host}」上で動作している Claude Code です。以下の「minisoc2 で現在表示中のログ範囲」を、変更を一切加えずに（READ-ONLY）調査し、脅威か否かを判定してください。`,
     ``,
@@ -107,16 +114,23 @@ export function logViewPrompt(c: LogViewCtx): string {
     `# 調査対象（minisoc2 で現在表示中の条件）`,
     ...target,
     `ユーザーはグラフで量の推移を確認し、違和感があったためこの範囲を精査したい、という状況です。`,
+    ``,
+    `# 【必須】まず過去1日分の全量を自分で取得して確認する`,
+    `下の「画面表示」は ${sample.length || 0} 行だけの抜粋サンプルにすぎません。**この抜粋だけで判断しないこと。** 必ず次を行ってから結論を出す：`,
+    `- 取得範囲：${periodLabel}。この範囲の、上記条件（ソース/カテゴリ${c.vhost ? '／サイト' : ''}）に該当する**全ログ行**を自分で取得する。`,
+    `- 取得方法：${fetchHint}`,
+    `- 件数・内訳・上位（IP／パス／ステータス／メッセージ等）は、抜粋ではなく**取得した全量から数える**。抜粋は代表例として参照するだけ。`,
+    `- 取りこぼし注意：ローテーション／\`.gz\`／当日未収集／タイムゾーン境界で件数がズレることがある。全量を見て実際の値を確定する。`,
     ...(sample.length ? [
       ``,
-      `# 画面に表示中の生ログ サンプル（${sample.length}行・証拠）`,
+      `# 画面表示（抜粋サンプル・${sample.length}行）※これは一部です。必ず上記の全量取得で裏取りすること`,
       '```',
       ...sample.map((l) => l.slice(0, 400)),
       '```',
     ] : []),
     ``,
-    `# 調べる観点（必ず実データで）`,
-    `1. 実在性：この条件のレコードを自分で数え直す（ローテーション／.gz／当日未収集・タイムゾーン境界の取りこぼしを疑う）。グラフの急増が実ログと一致するか。`,
+    `# 調べる観点（必ず上で取得した全量データで）`,
+    `1. 実在性：${periodLabel}のレコードを自分で数え直す（抜粋ではなく全量で）。グラフの急増が実ログと一致するか。一致しなければ「誤検知」を明記。`,
     `2. 正体：${aspect2}`,
     `3. 悪性度：スキャン／探索（.env/.git/phpinfo/設定ファイル等）・ブルートフォース・不正実行か、正規トラフィック／アプリ入力不備／想定内の増加か。`,
     `4. 影響の裏取り：機微パスに 200 を返していないか（情報漏洩）。認証突破・5xx連鎖・クラッシュ/再起動・新規プロセスや外部通信の有無。`,
