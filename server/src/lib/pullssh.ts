@@ -12,7 +12,7 @@ import { ingestReport, type HostRow } from './ingest';
 import { ingestLogs } from './logs';
 import { getPolicy } from './settings';
 import { raiseAlert } from './alerts';
-import type { LogEntry, Pkg, ProcInfo, Report } from './payload';
+import type { DiskInfo, LogEntry, Pkg, ProcInfo, Report } from './payload';
 
 export interface PullTarget {
   host_id: string;
@@ -100,6 +100,7 @@ elif command -v apk >/dev/null 2>&1; then apk info -v 2>/dev/null; fi
 echo '@@PORTS@@'; (ss -tlnH 2>/dev/null || netstat -an 2>/dev/null | grep -i listen) | head -n 200
 # Headered form works on both Linux (procps) and FreeBSD 11+ (sakura); the header line is dropped at parse
 # time (non-numeric PID). FreeBSD's "-o key=" suppression is unreliable, so keep the header and skip it.
+echo '@@DISK@@'; (df -kPT 2>/dev/null || df -k 2>/dev/null) | head -n 100
 echo '@@PROC@@'; ps -axww -o pid,ppid,user,pcpu,rss,vsz,stat,etime,args 2>/dev/null | head -n 2000
 echo '@@CONNS@@'; (netstat -an 2>/dev/null | grep -i estab || sockstat -4c 2>/dev/null) | head -n 300
 echo '@@SSHKEY@@'; for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && ssh-keygen -lf "$f" 2>/dev/null; done
@@ -291,6 +292,38 @@ export function parseSshKeys(text: string): { file: string; algo: string; bits: 
   return out;
 }
 
+// Parse @@DISK@@ (df -kPT, or df -k without the Type column). One entry per real filesystem; pseudo/
+// virtual mounts are dropped so the storage dashboard only shows storage that can fill up.
+const PULL_SKIP_FSTYPE = /^(tmpfs|devtmpfs|devfs|proc|procfs|sysfs|cgroup2?|overlay|squashfs|ramfs|autofs|mqueue|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|nsfs|binfmt_misc|efivarfs)$/i;
+const PULL_SKIP_MOUNT = /^\/(proc|sys|dev|run)(\/|$)/;
+export function parseDisk(text: string): DiskInfo[] {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return [];
+  const header = /^(Filesystem|Device)\b/i.test(lines[0]) ? lines.shift()! : '';
+  const hasType = /\bType\b/i.test(header); // df -kPT prints a Type column second; df -k does not
+  const out: DiskInfo[] = [];
+  const seen = new Set<string>();
+  for (const line of lines) {
+    const t = line.split(/\s+/);
+    const need = hasType ? 7 : 6;
+    if (t.length < need) continue;
+    const mount = t[t.length - 1];
+    const fstype = hasType ? t[1] : '';
+    const base = hasType ? 2 : 1; // index of 1K-blocks (total)
+    const total = Number(t[base]) || 0;
+    const used = Number(t[base + 1]) || 0;
+    const avail = Number(t[base + 2]) || 0;
+    if (!total || !mount.startsWith('/')) continue;
+    if (fstype && PULL_SKIP_FSTYPE.test(fstype)) continue;
+    if (PULL_SKIP_MOUNT.test(mount)) continue;
+    if (seen.has(mount)) continue;
+    seen.add(mount);
+    out.push({ mount, fstype: fstype.slice(0, 32), totalKb: total, usedKb: used, availKb: avail });
+    if (out.length >= 64) break;
+  }
+  return out.sort((a, b) => b.totalKb - a.totalKb);
+}
+
 export function parsePorts(text: string): { proto: 'tcp' | 'tcp6'; addr: string; port: number }[] {
   const out: { proto: 'tcp' | 'tcp6'; addr: string; port: number }[] = [];
   for (const line of text.split('\n')) {
@@ -396,6 +429,7 @@ export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ o
     services: [],
     state: { ports: parsePorts(section(out, 'PORTS')), users: [], fileHashes },
     processes: parseProc(section(out, 'PROC')),
+    disk: parseDisk(section(out, 'DISK')),
     connections: parseConns(section(out, 'CONNS')),
     crypto: { ssh: parseSshKeys(section(out, 'SSHKEY')), tls: [] },
     files,

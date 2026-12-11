@@ -116,6 +116,16 @@ export interface SysInfo {
   ncpu: number;
 }
 
+// Mounted-filesystem usage, one entry per real filesystem (df). Powers the 資産 ▸ ストレージ dashboard
+// (per-mount usage bars + daily trend + fill-up projection). Pseudo/virtual filesystems are excluded.
+export interface DiskInfo {
+  mount: string;   // mount point, e.g. "/" or "/var"
+  fstype: string;  // filesystem type, e.g. "ext4", "xfs" (best-effort; may be "")
+  totalKb: number; // 1K-blocks total
+  usedKb: number;  // 1K-blocks used
+  availKb: number; // 1K-blocks available to a non-root user
+}
+
 export interface Report {
   schema: 1;
   agentVersion: string;
@@ -133,6 +143,7 @@ export interface Report {
   processes?: ProcInfo[]; // point-in-time process snapshot (ps)
   connections?: ConnInfo[]; // established outbound TCP connections (for outbound threat-intel, ID8)
   sys?: SysInfo; // system memory/swap/CPU-core snapshot (for the dashboard's MAX lines + swap view)
+  disk?: DiskInfo[]; // mounted-filesystem usage (df) — one entry per real filesystem
   crypto?: CryptoInfo; // SSH host keys + TLS endpoints/certs (collected ~daily)
   files?: FileHash[] | null; // AIDE-style file-integrity scan (null = not collected this run)
   filesTruncated?: boolean; // the scan hit its budget and is incomplete

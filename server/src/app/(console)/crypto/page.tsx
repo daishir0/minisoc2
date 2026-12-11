@@ -1,4 +1,5 @@
 import { AssetTabs } from '@/components/AssetTabs';
+import { HostSubTabs } from '@/components/HostSubTabs';
 import { Card } from '@/components/ui';
 import { Masked } from '@/components/Mask';
 import { AlertFocus } from '@/components/AlertFocus';
@@ -25,6 +26,7 @@ interface Raw {
 export default async function CryptoPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : undefined;
+  const hostsAll = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
   const rows = await q<Raw>(
     `SELECT hc.host_id, h.name AS host,
        COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END, '') AS address,
@@ -78,6 +80,7 @@ export default async function CryptoPage({ searchParams }: { searchParams: Promi
   return (
     <>
       <AssetTabs />
+      <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
       <AlertFocus hostId={hostOk} kinds={['crypto']} focus={sp.focus} onSuppress={suppressCryptoAlert} />
       <Card title="暗号/鍵（TLS証明書・SSHホスト鍵）">
         {tls.length === 0 && ssh.length === 0

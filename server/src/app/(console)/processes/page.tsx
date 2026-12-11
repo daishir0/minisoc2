@@ -1,4 +1,5 @@
 import { AssetTabs } from '@/components/AssetTabs';
+import { HostSubTabs } from '@/components/HostSubTabs';
 import { Card } from '@/components/ui';
 import { AlertFocus } from '@/components/AlertFocus';
 import { ProcessDashboard } from '@/components/ProcessDashboard';
@@ -16,6 +17,7 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
     `SELECT h.id, h.name, h.kind FROM hosts h
      WHERE NOT h.disabled AND EXISTS(SELECT 1 FROM host_proc hp WHERE hp.host_id=h.id)
      ORDER BY h.name`);
+  const hostsAll = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
   const driftAlerts = await q<{ id: string; host_id: string; host: string; address: string; dedupe_key: string; detail: string }>(
     `SELECT a.id, a.host_id, h.name AS host,
        COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END, '') AS address, a.dedupe_key, a.detail
@@ -29,6 +31,7 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <AssetTabs />
+      <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
       <AlertFocus hostId={hostOk} kinds={['proc']} focus={sp.focus} />
       {drift.length > 0 && (
         <Card title="初見バイナリ（実行ドリフト）">
@@ -41,7 +44,7 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
           ? <p className="text-sm text-muted">プロセスのスナップショットはまだありません（エージェントの次回収集で表示されます）。</p>
           : (<>
               <p className="mb-3 text-xs text-muted">各ホストの ps を定期取得し、メモリ・CPUの推移を同一PID単位で追跡。怪しいプロセス（一時ディレクトリ実行・削除済みexe・リバースシェル・マイナー・CPU張り付き・メモリリーク）は「脅威」にも上がります。</p>
-              <ProcessDashboard hosts={hosts} />
+              <ProcessDashboard hosts={hosts} host={hostOk ?? hosts[0]?.id ?? ''} />
             </>)}
       </Card>
     </>

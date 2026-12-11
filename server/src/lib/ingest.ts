@@ -320,6 +320,27 @@ export async function ingestReport(host: HostRow, r: Report): Promise<{ packages
         );
       }
     }
+    // Mounted-filesystem usage (df): replace this host's latest per-mount snapshot and roll up a daily
+    // point per mount (last write of the day wins) for the storage trend + fill-up projection.
+    if (Array.isArray(r.disk) && r.disk.length) {
+      const diskAt = Number.isNaN(Date.parse(r.startedAt)) ? new Date() : new Date(r.startedAt);
+      const ds = r.disk.filter((d) => d && typeof d.mount === 'string' && d.mount.startsWith('/') && Number(d.totalKb) > 0).slice(0, 64);
+      if (ds.length) {
+        const mounts = ds.map((d) => d.mount);
+        await c.query('DELETE FROM host_disk WHERE host_id=$1 AND NOT (mount = ANY($2::text[]))', [host.id, mounts]);
+        await c.query(
+          `INSERT INTO host_disk(host_id, mount, fstype, total_kb, used_kb, avail_kb, scanned_at)
+           SELECT $1, * , $7 FROM unnest($2::text[], $3::text[], $4::bigint[], $5::bigint[], $6::bigint[])
+           ON CONFLICT (host_id, mount) DO UPDATE SET fstype=EXCLUDED.fstype, total_kb=EXCLUDED.total_kb, used_kb=EXCLUDED.used_kb, avail_kb=EXCLUDED.avail_kb, scanned_at=EXCLUDED.scanned_at`,
+          [host.id, mounts, ds.map((d) => (d.fstype ?? '').slice(0, 32)),
+            ds.map((d) => Math.round(d.totalKb)), ds.map((d) => Math.round(d.usedKb || 0)), ds.map((d) => Math.round(d.availKb || 0)), diskAt]);
+        await c.query(
+          `INSERT INTO disk_daily(host_id, day, mount, total_kb, used_kb)
+           SELECT $1, ($2::timestamptz)::date, * FROM unnest($3::text[], $4::bigint[], $5::bigint[])
+           ON CONFLICT (host_id, day, mount) DO UPDATE SET total_kb=EXCLUDED.total_kb, used_kb=EXCLUDED.used_kb`,
+          [host.id, diskAt, mounts, ds.map((d) => Math.round(d.totalKb)), ds.map((d) => Math.round(d.usedKb || 0))]);
+      }
+    }
   });
 
   // Every data push is logged to the activity timeline (quiet: important=false so it never reaches the

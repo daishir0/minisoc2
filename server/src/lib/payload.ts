@@ -104,6 +104,13 @@ export interface SysInfo {
   swapFreeKb: number;
   ncpu: number;
 }
+export interface DiskInfo {
+  mount: string;
+  fstype: string;
+  totalKb: number;
+  usedKb: number;
+  availKb: number;
+}
 
 export interface Report {
   schema: 1;
@@ -122,6 +129,7 @@ export interface Report {
   processes?: ProcInfo[]; // point-in-time process snapshot (ps)
   connections?: ConnInfo[]; // established outbound TCP connections (ID8)
   sys?: SysInfo; // system memory/swap/CPU-core snapshot
+  disk?: DiskInfo[]; // mounted-filesystem usage (df)
   crypto?: CryptoInfo; // SSH host keys + TLS endpoints/certs (collected ~daily)
   files?: FileHash[] | null; // AIDE-style file-integrity scan (null = not collected this run)
   filesTruncated?: boolean;

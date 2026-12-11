@@ -392,6 +392,7 @@ async function logRetention() {
   if (dropped.length) log(`dropped raw log partitions: ${dropped.join(', ')}`);
   await q("DELETE FROM log_hits WHERE ts < now() - ($1 || ' days')::interval", [String(Math.max(policy.logRetentionDays, 90))]);
   await q("DELETE FROM host_proc WHERE scanned_at < now() - interval '14 days'");
+  await q("DELETE FROM disk_daily WHERE day < now()::date - 400"); // storage trend: ~13 months of daily points
   await pruneLogSeen();
   await ensurePartition(new Date(Date.now() + 86400_000).toISOString().slice(0, 10));
 }

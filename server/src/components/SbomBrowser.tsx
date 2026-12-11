@@ -27,9 +27,13 @@ function Projects({ d }: { d: Comp }) {
   return <span className="text-xs">{d.projects.map((p, i) => <span key={i}>{i > 0 && '、'}<Masked kind="system">{p}</Masked></span>)}{d.nprojects > d.projects.length && <span className="text-muted"> 他{d.nprojects - d.projects.length}</span>}</span>;
 }
 
-export function SbomBrowser({ hosts, ecos, projects, initialLicense = '' }: { hosts: { id: string; name: string }[]; ecos: string[]; projects: { root: string; name: string; hostId: string }[]; initialLicense?: string }) {
+// `initialHost` (optional) is supplied when the page's third-level host switcher (HostSubTabs, ?host=)
+// drives the selection — then the internal host dropdown is hidden and this follows the URL. Without it,
+// the component keeps its own 全ホスト/host dropdown (standalone use).
+export function SbomBrowser({ hosts, ecos, projects, initialLicense = '', initialHost }: { hosts: { id: string; name: string }[]; ecos: string[]; projects: { root: string; name: string; hostId: string }[]; initialLicense?: string; initialHost?: string }) {
+  const controlledHost = initialHost !== undefined;
   const [q, setQ] = useState('');
-  const [host, setHost] = useState('');
+  const [host, setHost] = useState(initialHost ?? '');
   const [project, setProject] = useState('');
   const [eco, setEco] = useState('');
   const [layer, setLayer] = useState('');
@@ -47,6 +51,7 @@ export function SbomBrowser({ hosts, ecos, projects, initialLicense = '' }: { ho
     p.set('page', String(page));
     return p;
   };
+  useEffect(() => { if (controlledHost) { setHost(initialHost ?? ''); setProject(''); } }, [controlledHost, initialHost]);
   useEffect(() => { setPage(0); }, [q, host, project, eco, layer, license, vuln]);
   useEffect(() => {
     clearTimeout(deb.current);
@@ -79,7 +84,7 @@ export function SbomBrowser({ hosts, ecos, projects, initialLicense = '' }: { ho
         <a href={csvHref()} className="btn-ghost text-xs">⬇ CSV（絞り込み）</a>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <select value={host} onChange={(e) => { setHost(e.target.value); setProject(''); }} className="input w-auto text-sm"><option value="">全ホスト</option>{hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select>
+        {!controlledHost && <select value={host} onChange={(e) => { setHost(e.target.value); setProject(''); }} className="input w-auto text-sm"><option value="">全ホスト</option>{hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select>}
         {projOpts.length > 0 && (
           <select value={project} onChange={(e) => setProject(e.target.value)} className="input w-auto text-sm">
             <option value="">全プロジェクト</option>

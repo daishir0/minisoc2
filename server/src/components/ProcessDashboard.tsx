@@ -140,14 +140,21 @@ function Chart({ scans, series, mode, h, unit, pl, maxLine }: {
   );
 }
 
-export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string; kind: string }[] }) {
-  const [host, setHost] = useState(hosts[0]?.id ?? '');
+// `host` (optional) is supplied when the page's third-level host switcher (HostSubTabs, ?host=) drives the
+// selection — then the internal dropdown is hidden and this is the single control. Without it, the component
+// keeps its own dropdown (standalone use).
+export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: string; name: string; kind: string }[]; host?: string }) {
+  const controlled = fixedHost !== undefined;
+  const [host, setHost] = useState(fixedHost || hosts[0]?.id || '');
   const [d, setD] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const [sortK, setSortK] = useState<PsKey | ''>('');
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
+
+  // Follow the URL-driven host when controlled by the shared switcher.
+  useEffect(() => { if (controlled) setHost(fixedHost || hosts[0]?.id || ''); }, [controlled, fixedHost, hosts]);
 
   useEffect(() => {
     if (!host) return;
@@ -175,10 +182,12 @@ export function ProcessDashboard({ hosts }: { hosts: { id: string; name: string;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <select value={host} onChange={(e) => setHost(e.target.value)} className="input w-auto text-sm">
-          {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}（{h.kind}）</option>)}
-        </select>
-        <span className="text-xs text-muted">{loading ? '読み込み中…' : d?.scans?.length ? `直近 ${d.scans.length} スキャン` : ''}</span>
+        {!controlled && (
+          <select value={host} onChange={(e) => setHost(e.target.value)} className="input w-auto text-sm">
+            {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}（{h.kind}）</option>)}
+          </select>
+        )}
+        <span className="text-xs text-muted">{loading ? '読み込み中…' : d?.scans?.length ? `直近 ${d.scans.length} スキャン` : (host ? 'このホストのプロセス情報はまだありません' : '')}</span>
       </div>
 
       {d?.summary && (
