@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { ExploreTabs } from '@/components/ExploreTabs';
+import { HostSubTabs } from '@/components/HostSubTabs';
 import { MaskFree } from '@/components/Mask';
 import { Card, Sev, ago } from '@/components/ui';
 import { Masked } from '@/components/Mask';
@@ -15,17 +16,19 @@ const ALERT_STATUS: Record<string, string> = { open: '重要', other: 'その他
 const MAIL_NOTE: Record<string, string> = { 'below threshold': '通知の基準未満', 'mail disabled': 'メール通知オフ' };
 const KIND: Record<string, string> = { vuln: '脆弱性', kev: 'KEV', watch: 'CVE監視', stale: '報告停止', feed: 'フィード', baseline: '基準線', agent: 'エージェント', state: 'ホスト状態', log: 'ログ', disk: 'ディスク' };
 
-export default async function AlertsPage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
-  const { status: s } = await searchParams;
-  const tab = ['open', 'other', 'ack', 'resolved'].includes(s ?? '') ? s! : 'open';
+export default async function AlertsPage({ searchParams }: { searchParams: Promise<{ status?: string; host?: string }> }) {
+  const sp = await searchParams;
+  const tab = ['open', 'other', 'ack', 'resolved'].includes(sp.status ?? '') ? sp.status! : 'open';
   const status = tab === 'other' ? 'open' : tab;
+  const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : undefined;
+  const hostsAll = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
   // "important" = open monitoring / detection signals (vulnerabilities live in the 脆弱性 tab, so vuln/kev
   // alert rows are excluded — see IMPORTANT_ALERT).
   const IMPORTANT = `(${IMPORTANT_ALERT})`;
   const scope = tab === 'open' ? `AND ${IMPORTANT}` : tab === 'other' ? `AND NOT ${IMPORTANT}` : '';
   const rows = await q<{ id: string; kind: string; severity: string; title: string; detail: string; created_at: Date; notified_at: Date | null; notify_error: string | null; host_id: string | null }>(
-    `SELECT id, kind, severity, title, detail, created_at, notified_at, notify_error, host_id FROM alerts WHERE status=$1 ${scope} ORDER BY created_at DESC LIMIT 300`,
-    [status],
+    `SELECT id, kind, severity, title, detail, created_at, notified_at, notify_error, host_id FROM alerts WHERE status=$1 ${scope} ${hostOk ? 'AND host_id=$2' : ''} ORDER BY created_at DESC LIMIT 300`,
+    hostOk ? [status, hostOk] : [status],
   );
   const otherN = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM alerts WHERE status='open' AND NOT ${IMPORTANT}`))[0].n);
   // Resolve host name + address for the rows that have a host, so each can get a host-guarded investigation
@@ -51,12 +54,13 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
   return (
     <>
       <ExploreTabs />
+      <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
     <Card
       title="検知の記録"
       right={
         <div className="flex gap-2 text-sm">
           {['open', 'other', 'ack', 'resolved'].map((x) => (
-            <Link key={x} href={`/alerts?status=${x}`} className={x === tab ? 'font-semibold' : 'text-muted'}>{ALERT_STATUS[x]}{x === 'other' ? `（${otherN}）` : ''}</Link>
+            <Link key={x} href={`/alerts?status=${x}${hostOk ? `&host=${hostOk}` : ''}`} className={x === tab ? 'font-semibold' : 'text-muted'}>{ALERT_STATUS[x]}{x === 'other' ? `（${otherN}）` : ''}</Link>
           ))}
         </div>
       }

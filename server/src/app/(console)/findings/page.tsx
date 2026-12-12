@@ -3,6 +3,7 @@ import { Masked } from '@/components/Mask';
 import { ExploreTabs } from '@/components/ExploreTabs';
 import { Card, Kev, SEV_LABEL, Sev, ago, vulnLink } from '@/components/ui';
 import { q } from '@/lib/db';
+import { HostSubTabs } from '@/components/HostSubTabs';
 import { VEX_JUSTIFICATIONS, VEX_LABEL } from '@/lib/vex';
 import { riskBucket, BUCKET_LABEL, type Bucket } from '@/lib/risk';
 import { buildFindingsWhere } from '@/lib/findingsQuery';
@@ -54,9 +55,11 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
     return `/findings?${u}`;
   };
 
+  const hostsAll = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
   return (
     <>
       <ExploreTabs />
+      <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
     <Card title={`脆弱性：${STATUS_LABEL[status]} ${total}件${!showAll && sp.kev !== '1' ? `（KEV・${SEV_LABEL[screenLevel]}以上）` : ''}`}>
       {!showAll && sp.kev !== '1' && (
         <p className="mb-3 text-xs text-muted">

@@ -4,6 +4,7 @@ import { AlertFocus } from '@/components/AlertFocus';
 import { Masked, MaskFree } from '@/components/Mask';
 import { Card } from '@/components/ui';
 import { q } from '@/lib/db';
+import { HostSubTabs } from '@/components/HostSubTabs';
 import { KIND_ICON } from '@/lib/timeline';
 
 const KINDS: [string, string][] = [
@@ -60,6 +61,7 @@ export default async function ChangesPage({ searchParams }: { searchParams: Prom
   return (
     <>
       <ExploreTabs />
+      <div className="my-3"><HostSubTabs hosts={hosts} /></div>
       {/* host-state alerts (ports/users/etc) — file-integrity 'state' alerts live on /integrity instead */}
       <AlertFocus hostId={hostId} kinds={['state']} focus={sp.focus} dedupeNotLike="file%" />
       <Card title="変化・活動の履歴（新しい順）">

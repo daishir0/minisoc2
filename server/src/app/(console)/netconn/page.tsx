@@ -3,6 +3,7 @@ import { Card } from '@/components/ui';
 import { AlertFocus } from '@/components/AlertFocus';
 import { PromptPicker, type PickRow } from '@/components/PromptPicker';
 import { q } from '@/lib/db';
+import { HostSubTabs } from '@/components/HostSubTabs';
 
 // 脅威 ▸ 不審な通信先 (ID8): established outbound connections whose remote endpoint matched a threat-intel
 // feed. Structured straight from host_netconn ⋈ ioc_indicators, so category/source/process are exact.
@@ -31,9 +32,11 @@ export default async function NetconnPage({ searchParams }: { searchParams: Prom
     };
   });
 
+  const hostsAll = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
   return (
     <>
       <ExploreTabs />
+      <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
       <AlertFocus hostId={hostOk} kinds={['netconn']} focus={sp.focus} />
       <Card title="不審な通信先（送信レピュテーション）">
         <p className="mb-3 text-xs text-muted">各ホストの確立済み外部通信の宛先を、脅威インテリジェンスフィードと照合したヒットです。サーバが既知C2へ繋ぐ＝感染後の疑いが高い事象。push型はプロセスまで、pull型は宛先IPのみ（ベストエフォート）。READ-ONLYの調査プロンプトを生成できます。</p>

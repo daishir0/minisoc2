@@ -4,6 +4,7 @@ import { RawLogs } from '@/components/RawLogs';
 import { LogExplorer } from '@/components/LogExplorer';
 import { LogThreatPicker } from '@/components/LogThreatPicker';
 import { q } from '@/lib/db';
+import { HostSubTabs } from '@/components/HostSubTabs';
 import { rawIngestPaused } from '@/lib/logs';
 import { RULES } from '@/lib/rules';
 import { getPolicy } from '@/lib/settings';
@@ -35,6 +36,7 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
   return (
     <>
       <ExploreTabs />
+      <div className="my-3"><HostSubTabs hosts={hosts} /></div>
       {paused && (
         <div className="rounded-md border border-orange-400 bg-orange-50 px-4 py-3 text-sm text-orange-900 dark:bg-orange-950 dark:text-orange-100">
           ディスク使用率が上限（{policy.diskGuardPercent}%）を超えたため、生ログの保存を停止しています。ルール判定と集計は続けています。

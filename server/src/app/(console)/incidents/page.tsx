@@ -4,6 +4,7 @@ import { AlertFocus } from '@/components/AlertFocus';
 import { Masked } from '@/components/Mask';
 import { CopyBlock } from '@/components/CopyBlock';
 import { q } from '@/lib/db';
+import { HostSubTabs } from '@/components/HostSubTabs';
 import { incidentPrompt } from '@/lib/incidentprompt';
 import { alertFormAction } from '../actions';
 
@@ -21,9 +22,11 @@ export default async function IncidentsPage({ searchParams }: { searchParams: Pr
      FROM alerts a JOIN hosts h ON h.id=a.host_id LEFT JOIN pull_targets pt ON pt.host_id=h.id
      WHERE a.kind='incident' AND a.status='open' ${hostOk ? 'AND a.host_id=$1' : ''} ORDER BY a.created_at DESC LIMIT 100`, hostOk ? [hostOk] : []);
 
+  const hostsAll = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
   return (
     <>
       <ExploreTabs />
+      <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
       <AlertFocus hostId={hostOk} kinds={['incident']} focus={sp.focus} />
       <Card title="相関インシデント（キルチェーン）">
         <p className="mb-3 text-xs text-muted">短時間に複数の兆候（ログ脅威・初見バイナリ・不審な通信先・ファイル改ざん等）が連鎖したものを1件にまとめ、危険な組み合わせをスコアで昇格します。日次SOC分析（人の深掘り）とは別に、常時・自動で一次検知します。各インシデントに一括のREAD-ONLY調査プロンプトを用意しています。</p>
