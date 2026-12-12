@@ -5,6 +5,7 @@
 import { q } from './db';
 import { sendMail } from './mail';
 import { getMail } from './settings';
+import { latestAgentVersion, agentVersionBehind } from './agentdist';
 
 // Visual width: CJK / full-width characters occupy two monospace cells. Used to align the table in a
 // plain-text mail where host names mix ASCII and Japanese.
@@ -57,6 +58,17 @@ export async function buildDigest(since: Date): Promise<{ subject: string; body:
     body.push(line(r.name, String(r.kev), String(r.crit), String(r.high), nnew(r.neww), String(r.mon), stat));
   }
   if (globalOps > 0) body.push('', `インスタンス全体（ホスト外）：監視 ${globalOps}`);
+
+  // D: agent version drift — list any host whose agent is behind the current signed release, so a fix that
+  // shipped but never reached the fleet (self-update failure / crash-looping wait) is visible every day.
+  const latest = latestAgentVersion();
+  if (latest) {
+    const behind = (await q<{ name: string; agent_version: string }>(
+      "SELECT name, agent_version FROM hosts WHERE NOT disabled AND kind <> 'pull'"))
+      .filter((h) => agentVersionBehind(h.agent_version, latest));
+    if (behind.length) body.push('', `エージェント旧版（最新 ${latest} 未満・要更新）：${behind.map((h) => `${h.name} ${h.agent_version}`).join(' / ')}`);
+  }
+
   body.push('', '――――――', `▶ ${url}/`);
 
   const today = new Date();

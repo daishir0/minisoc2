@@ -27,6 +27,7 @@ import { getPolicy, getSetting, setSetting } from '../src/lib/settings';
 import { startWsHub } from './ws-hub';
 import { ubuntuVerdict, UBUNTU_CODENAME } from '../src/lib/distro';
 import { getUsnMap, usnCveFor } from '../src/lib/usn';
+import { latestAgentVersion, agentVersionBehind } from '../src/lib/agentdist';
 
 const PUBLIC_URL = (process.env.PUBLIC_URL ?? '').replace(/\/+$/, '');
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
@@ -664,10 +665,40 @@ async function webDaily() {
   if (n) log(`web daily: ${n} alerts`);
 }
 
+// B1: agent version drift. A host whose self-update never took — because the control channel (`wait`) was
+// crash-looping on an old build, or any other reason — keeps reporting its OLD agent version while a fixed
+// release sits unused. Silent before: the loop exited 0 so neither systemd nor minisoc2 saw an "error".
+// Now we flag any live host left behind the current signed release, so "shipped a fix but it never reached
+// the fleet" surfaces as an alert instead of lingering for thousands of restarts.
+async function agentVersionDrift() {
+  const latest = latestAgentVersion();
+  if (!latest) return; // no usable release published yet
+  const policy = await getPolicy();
+  const rows = await q<{ id: string; name: string; agent_version: string }>(
+    `SELECT id, name, agent_version FROM hosts
+     WHERE NOT disabled AND kind <> 'pull'
+       AND COALESCE(last_seen_at, enrolled_at) > now() - ($1 || ' hours')::interval`,
+    [String(policy.staleHours)],
+  );
+  let n = 0;
+  for (const h of rows) {
+    if (!agentVersionBehind(h.agent_version, latest)) continue;
+    const raised = await raiseAlert({
+      kind: 'agent', severity: 'medium', hostId: h.id,
+      title: `[${h.name}] エージェントが旧版のままです：${h.agent_version}（最新 ${latest}）`,
+      detail: `公開済みの最新ビルド ${latest} に自動更新できていません。自己更新の失敗や制御チャネル(wait)の再起動ループが疑われます。コンソールの「最新エージェントへの更新」、または手動差し替えで解消してください。`,
+      dedupeKey: `agentver:${h.id}:${latest}`,
+    });
+    if (raised) n++;
+  }
+  if (n) log(`agentVersionDrift: ${n} hosts behind ${latest}`);
+}
+
 async function tick(n: number) {
   const steps: [string, () => Promise<unknown>, number][] = [
     ['matchPending', matchPending, 1],
     ['staleHosts', staleHosts, 5],
+    ['agentVersionDrift', agentVersionDrift, 60],
     ['feeds', feeds, 10],
     ['sigmaSync', sigmaSync, 60],
     ['syncRpmOsStatus', syncRpmOsStatus, 10],
