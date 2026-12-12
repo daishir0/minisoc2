@@ -5,6 +5,7 @@ import { CopyBlock } from '@/components/CopyBlock';
 import { Masked } from '@/components/Mask';
 import { outboundPrompt } from '@/lib/outboundprompt';
 import { driftPrompt } from '@/lib/driftprompt';
+import { fileIntegrityPrompt } from '@/lib/fileprompt';
 
 // One reusable picker for the detection screens (脅威インテリ / 不審な通信先 / 実行ドリフト): tick rows,
 // get ONE READ-ONLY Claude Code investigation prompt per host (host-guard ⇒ one prompt = one host), copied
@@ -13,14 +14,17 @@ import { driftPrompt } from '@/lib/driftprompt';
 export interface PickRow {
   id: string; hostId: string; host: string; address: string; label: string; sub?: string;
   ip?: string; raddr?: string; rport?: number; category?: string; source?: string; note?: string; proc?: string; exe?: string;
+  // file-integrity fields (kind='file')
+  path?: string; changeKind?: string; sev?: string; oldSha?: string | null; newSha?: string | null; day?: string; maint?: string;
 }
 
-function build(kind: 'netconn' | 'drift', host: { host: string; address: string; hostId: string }, rows: PickRow[]): string {
+function build(kind: 'netconn' | 'drift' | 'file', host: { host: string; address: string; hostId: string }, rows: PickRow[]): string {
   if (kind === 'netconn') return outboundPrompt(host, rows.map((r) => ({ raddr: r.raddr ?? '', rport: r.rport ?? 0, category: r.category ?? '', source: r.source ?? '', proc: r.proc })));
+  if (kind === 'file') return fileIntegrityPrompt(host, rows.map((r) => ({ path: r.path ?? r.label, kind: r.changeKind ?? 'changed', sev: r.sev ?? 'low', category: r.category ?? 'その他', oldSha: r.oldSha, newSha: r.newSha, day: r.day, maint: r.maint })));
   return driftPrompt(host, rows.map((r) => ({ exe: r.exe ?? '', note: r.note })));
 }
 
-export function PromptPicker({ kind, rows }: { kind: 'netconn' | 'drift'; rows: PickRow[] }) {
+export function PromptPicker({ kind, rows }: { kind: 'netconn' | 'drift' | 'file'; rows: PickRow[] }) {
   const [sel, setSel] = useState<Set<string>>(() => new Set(rows.map((r) => r.id)));
   const [show, setShow] = useState(false);
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });

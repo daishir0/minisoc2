@@ -1,16 +1,19 @@
 import Link from 'next/link';
 import { ExploreTabs } from '@/components/ExploreTabs';
+import { HostSubTabs } from '@/components/HostSubTabs';
 import { AlertFocus } from '@/components/AlertFocus';
 import { Masked, MaskFree } from '@/components/Mask';
 import { Card, ago } from '@/components/ui';
+import { FileHeatmap, type HeatCell } from '@/components/FileHeatmap';
+import { PromptPicker, type PickRow } from '@/components/PromptPicker';
 import { q } from '@/lib/db';
-import { pathSeverity } from '@/lib/fileintegrity';
+import { pathArea, pathCategory, pathSeverity, CATEGORY_LABEL } from '@/lib/fileintegrity';
 import { ackFileChange } from '../actions';
 
-// File-integrity overview. The server holds a continuously-promoted baseline per host; once a day (at the
-// configured hour) that baseline is snapshotted (host_file_snap) and the day-over-day diff is persisted to
-// host_file_day. This page shows (1) the LIVE diff since that basepoint — which files changed and how,
-// straight from the received hashes, usable immediately — and (2) the persisted day-by-day history.
+// File-integrity: host-first. Pick a host (3rd-level HostSubTabs, ?host=) → an area×day heatmap of that
+// host's changes → tap a cell to triage that day's changes in that area the way a FIM analyst does
+// (package attribution, maintenance correlation, persistence surface, timing) with a READ-ONLY investigation
+// prompt. The cross-host "要確認 重大" triage stays at the top so a critical change anywhere is never missed.
 const KIND_LABEL: Record<string, string> = { added: '追加', changed: '変更', removed: '削除' };
 const SEV_LABEL: Record<string, string> = { critical: '重大', high: '高', medium: '中', low: '低' };
 const SEV_CLS: Record<string, string> = {
@@ -23,75 +26,24 @@ const KIND_CLS: Record<string, string> = {
   removed: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
 };
 const SEV_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+const AREA_ORDER = ['etc/ssh', 'etc/sudoers', 'cron', 'systemd', 'ssh-keys', 'bin', 'sbin', 'lib', 'boot', 'etc', 'root', 'home', 'opt', 'var', 'tmp'];
 const sh = (x?: string | null) => (x ? x.slice(0, 8) : '');
-const PER_HOST = 100;
-
-// How the change reads, from the received hashes.
+const iso = (d: Date) => new Date(d).toISOString().slice(0, 10);
 function changeText(kind: string, oldSha?: string | null, newSha?: string | null): string {
   if (kind === 'added') return `新規（${sh(newSha) || '—'}）`;
   if (kind === 'removed') return '削除された';
   return `内容が変化 ${sh(oldSha) || '—'} → ${sh(newSha) || '—'}`;
 }
 
-type Row = { host: string; host_id: string; path: string; kind: string; sev: string; old_sha: string | null; new_sha: string | null };
-
-function HostDiffList({ rows }: { rows: Row[] }) {
-  const byHost = new Map<string, Row[]>();
-  for (const r of rows) byHost.set(r.host, [...(byHost.get(r.host) ?? []), r]);
-  return (
-    <div className="space-y-4">
-      {[...byHost.entries()].map(([host, frs]) => {
-        const imp = frs.filter((f) => f.sev === 'critical' || f.sev === 'high').length;
-        return (
-          <div key={host}>
-            <div className="mb-1 flex flex-wrap items-center gap-2 text-sm">
-              <Link href={`/hosts/${frs[0].host_id}`} className="font-medium text-accent"><Masked kind="host">{host}</Masked></Link>
-              <span className="text-xs text-muted">変化 {frs.length}件{imp ? `・重要 ${imp}` : ''}</span>
-            </div>
-            <ul className="divide-y divide-line text-sm">
-              {frs.slice(0, PER_HOST).map((d, i) => (
-                <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev] ?? 'bg-bg text-muted'}`}>{SEV_LABEL[d.sev] ?? d.sev}</span>
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></span>
-                  <span className="whitespace-nowrap font-mono text-[11px] text-muted">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
-                </li>
-              ))}
-            </ul>
-            {frs.length > PER_HOST && <p className="mt-1 text-xs text-muted">…ほか {frs.length - PER_HOST} 件</p>}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-export default async function IntegrityPage({ searchParams }: { searchParams: Promise<{ day?: string; host?: string; focus?: string }> }) {
+export default async function IntegrityPage({ searchParams }: { searchParams: Promise<{ day?: string; host?: string; area?: string; range?: string; focus?: string }> }) {
   const sp = await searchParams;
   const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : undefined;
-  const hosts = await q<{ id: string; name: string; kind: string; baseline_at: Date | null; files: string; last_change: Date | null; important: boolean | null }>(
-    `SELECT h.id, h.name, h.kind, h.file_baseline_at AS baseline_at,
-       (SELECT count(*) FROM host_file_baseline b WHERE b.host_id=h.id) AS files,
-       ce.last_change, ce.important
-     FROM hosts h
-     LEFT JOIN LATERAL (
-       SELECT ts AS last_change, important FROM change_events e
-       WHERE e.host_id=h.id AND e.kind='host_state' AND e.title LIKE '%監視ファイル%'
-       ORDER BY ts DESC LIMIT 1
-     ) ce ON true
-     WHERE NOT h.disabled ORDER BY h.name`,
-  );
-  const tracked = hosts.reduce((s, h) => s + Number(h.files), 0);
-  const basepoint = (await q<{ d: string }>("SELECT value->>'date' AS d FROM settings WHERE key='last_file_snapshot'"))[0]?.d ?? null;
+  const range = [30, 60, 90].includes(Number(sp.range)) ? Number(sp.range) : 30;
+  const hostsAll = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
 
-  // The single home for "file changes that still need a look": every un-acked important (重大/高) change
-  // in the recent window (file integrity is reviewed only here now; the real-time 'state' file alerts are
-  // resolved after notification). This list is exactly what the ファイル改ざん badge counts.
-  // Badge/"要確認" = un-acked CRITICAL changes only (identity / SSH keys / sudoers / passwd — genuine
-  // tampering concern). 'high' changes are mostly routine package updates (executables), so they stay in
-  // the lists below but are not badged.
   const FILE_WINDOW = 30;
-  const impRows = await q<Row & { day: string }>(
+  // Cross-host triage (always on top): every un-acked CRITICAL change in the window.
+  const impRows = await q<{ host: string; host_id: string; day: string; path: string; kind: string; sev: string; old_sha: string | null; new_sha: string | null }>(
     `SELECT h.name AS host, d.host_id, to_char(d.day, 'YYYY-MM-DD') AS day, d.path, d.kind, d.sev, d.old_sha, d.new_sha
      FROM host_file_day d JOIN hosts h ON h.id=d.host_id
      WHERE d.day > current_date - ${FILE_WINDOW} AND d.sev='critical' AND d.acked_at IS NULL
@@ -99,119 +51,195 @@ export default async function IntegrityPage({ searchParams }: { searchParams: Pr
   const impAckedN = Number((await q<{ n: string }>(
     `SELECT count(*) AS n FROM host_file_day WHERE day > current_date - ${FILE_WINDOW} AND sev='critical' AND acked_at IS NOT NULL`))[0].n);
 
-  // LIVE diff: current baseline vs the daily basepoint snapshot — which files changed since the basepoint
-  // and how (from the received hashes). Works as soon as a basepoint exists (no need to wait for 2 AM).
-  const liveRaw = await q<{ host: string; host_id: string; path: string; old_sha: string | null; new_sha: string | null; kind: string }>(
-    `SELECT h.name AS host, COALESCE(b.host_id, s.host_id) AS host_id, COALESCE(b.path, s.path) AS path,
-            s.sha AS old_sha, b.sha AS new_sha,
-            CASE WHEN b.path IS NULL THEN 'removed' WHEN s.path IS NULL THEN 'added' ELSE 'changed' END AS kind
-     FROM host_file_baseline b
-     FULL OUTER JOIN host_file_snap s ON s.host_id=b.host_id AND s.path=b.path
-     JOIN hosts h ON h.id = COALESCE(b.host_id, s.host_id)
-     WHERE b.sha IS DISTINCT FROM s.sha AND NOT h.disabled
-     LIMIT 2000`,
-  );
-  const live: Row[] = liveRaw.map((r) => ({ ...r, sev: pathSeverity(r.path) }))
-    .sort((a, b) => (SEV_RANK[a.sev] - SEV_RANK[b.sev]) || a.host.localeCompare(b.host) || a.path.localeCompare(b.path));
-
-  // Persisted day-by-day history (host_file_day).
-  const days = (await q<{ day: string }>("SELECT DISTINCT to_char(day, 'YYYY-MM-DD') AS day FROM host_file_day ORDER BY day DESC LIMIT 60")).map((r) => r.day);
-  const day = sp.day && days.includes(sp.day) ? sp.day : days[0];
-  const hist: Row[] = day
-    ? (await q<Row>(
-        `SELECT h.name AS host, d.host_id, d.path, d.kind, d.sev, d.old_sha, d.new_sha
-         FROM host_file_day d JOIN hosts h ON h.id=d.host_id WHERE d.day=$1
-         ORDER BY CASE d.sev WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, h.name, d.path`, [day]))
-    : [];
-
   return (
     <>
       <ExploreTabs />
+      <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
       <AlertFocus hostId={hostOk} kinds={['state', 'scan', 'baseline']} focus={sp.focus} label="この通知の事象（ファイル改ざん・収集カバレッジ）" />
 
       <Card
         title={`要確認の重大なファイル変化・未確認 ${impRows.length}件`}
-        right={impRows.length > 0 ? (
-          <form action={ackFileChange}><input type="hidden" name="all" value="1" /><button className="text-xs text-accent">すべて確認済み</button></form>
-        ) : undefined}
+        right={impRows.length > 0 ? (<form action={ackFileChange}><input type="hidden" name="all" value="1" /><button className="text-xs text-accent">すべて確認済み</button></form>) : undefined}
       >
         {impRows.length === 0 ? (
-          <p className="text-sm text-green-600">✅ 直近{FILE_WINDOW}日に、未確認の<b>重大</b>なファイル変化（SSH鍵・sudoers・passwd/shadow など）はありません。実行ファイル等の「高」の変化は下の一覧で確認できます。</p>
+          <p className="text-sm text-green-600">✅ 直近{FILE_WINDOW}日に、未確認の<b>重大</b>なファイル変化（SSH鍵・sudoers・passwd/shadow など）はありません。</p>
         ) : (
-          <>
-            <p className="mb-3 text-xs text-muted"><b>重大パス</b>（SSH鍵・sudoers・passwd/shadow・identity）の変化（直近{FILE_WINDOW}日・未確認）です。改ざんの可能性があるので、心当たりが無ければ各ホストで調査し、確認できたら「確認済み」でバッジから外せます。実行ファイル等の「高」の変化（多くはパッケージ更新）は下の一覧に出ます。</p>
-            <ul className="divide-y divide-line text-sm">
-              {impRows.map((d, i) => (
-                <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev] ?? 'bg-bg text-muted'}`}>{SEV_LABEL[d.sev] ?? d.sev}</span>
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
-                  <span className="whitespace-nowrap text-[11px] text-muted">{d.day}</span>
-                  <Link href={`/hosts/${d.host_id}`} className="text-xs text-accent"><Masked kind="host">{d.host}</Masked></Link>
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></span>
-                  <span className="whitespace-nowrap font-mono text-[11px] text-muted">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
-                  <form action={ackFileChange} className="shrink-0">
-                    <input type="hidden" name="day" value={d.day} /><input type="hidden" name="host_id" value={d.host_id} /><input type="hidden" name="path" value={d.path} />
-                    <button className="btn-ghost">確認済み</button>
-                  </form>
-                </li>
-              ))}
-            </ul>
-          </>
+          <ul className="divide-y divide-line text-sm">
+            {impRows.map((d, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
+                <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev]}`}>{SEV_LABEL[d.sev]}</span>
+                <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
+                <span className="whitespace-nowrap text-[11px] text-muted">{d.day}</span>
+                <Link href={`/integrity?host=${d.host_id}&range=${range}&day=${d.day}&area=${encodeURIComponent(pathArea(d.path))}`} className="text-xs text-accent"><Masked kind="host">{d.host}</Masked></Link>
+                <span className="min-w-0 flex-1 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></span>
+                <span className="whitespace-nowrap font-mono text-[11px] text-muted">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
+                <form action={ackFileChange} className="shrink-0">
+                  <input type="hidden" name="day" value={d.day} /><input type="hidden" name="host_id" value={d.host_id} /><input type="hidden" name="path" value={d.path} />
+                  <button className="btn-ghost">確認済み</button>
+                </form>
+              </li>
+            ))}
+          </ul>
         )}
         {impAckedN > 0 && (
-          <p className="mt-2 flex items-center gap-2 text-xs text-muted">
-            確認済み {impAckedN}件（直近{FILE_WINDOW}日）
+          <p className="mt-2 flex items-center gap-2 text-xs text-muted">確認済み {impAckedN}件（直近{FILE_WINDOW}日）
             <form action={ackFileChange}><input type="hidden" name="all" value="1" /><input type="hidden" name="undo" value="1" /><button className="text-accent">すべて戻す</button></form>
           </p>
         )}
       </Card>
-      <Card title="ファイル改ざん検知（AIDE相当）">
-        <p className="text-sm text-muted">
-          各ホストが監視対象のファイルを<b>読み取り専用</b>でハッシュ送信します。サーバーは<b>毎日同じ時刻（設定の「日次照合時刻」）に基点を1回取得</b>し、以降の変化を<b>追加 / 変更（ハッシュ前後）/ 削除</b>で示します。SSH鍵・sudoers・passwd/shadow・実行ファイル・cron・systemd の変化は重要として扱います。全{hosts.length}ホストで{tracked.toLocaleString()}ファイルを監視中。
-        </p>
-        <p className="mt-1 text-xs text-muted">※重要パスの<b>リアルタイム</b>改ざんは従来どおり「アラート」で即通知します。</p>
+
+      {hostOk ? await HostView(hostOk, range, sp.day, sp.area) : await FleetView(hostsAll)}
+    </>
+  );
+}
+
+async function FleetView(hosts: { id: string; name: string; kind: string }[]) {
+  const stat = await q<{ id: string; files: string; baseline_at: Date | null; unacked: string; last_change: Date | null; important: boolean | null }>(
+    `SELECT h.id, (SELECT count(*) FROM host_file_baseline b WHERE b.host_id=h.id) AS files, h.file_baseline_at AS baseline_at,
+       (SELECT count(*) FROM host_file_day d WHERE d.host_id=h.id AND d.sev='critical' AND d.acked_at IS NULL AND d.day > current_date - 30) AS unacked,
+       ce.last_change, ce.important
+     FROM hosts h
+     LEFT JOIN LATERAL (SELECT ts AS last_change, important FROM change_events e WHERE e.host_id=h.id AND e.kind='host_state' AND e.title LIKE '%監視ファイル%' ORDER BY ts DESC LIMIT 1) ce ON true
+     WHERE NOT h.disabled ORDER BY h.name`);
+  const byId = new Map(stat.map((s) => [s.id, s]));
+  return (
+    <Card title="ホストを選んでください（ファイル改ざんの日次トリアージ）">
+      <p className="mb-3 text-sm text-muted">上の「ホスト」からホストを選ぶと、そのホストの<b>領域×日ヒートマップ</b>が開き、日ごと・パス領域ごとの変化をたどって調査（READ-ONLYプロンプト）できます。各ホストは自分のベースラインと比較されます。</p>
+      <table className="tbl"><thead><tr><th>ホスト</th><th>種別</th><th>監視ファイル</th><th>未確認重大</th><th>ベースライン確定</th><th>最後の変化</th></tr></thead><tbody>
+        {hosts.map((h) => { const s = byId.get(h.id); return (
+          <tr key={h.id}>
+            <td><Link href={`/integrity?host=${h.id}`} className="text-accent"><Masked kind="host">{h.name}</Masked></Link></td>
+            <td className="text-xs text-muted">{h.kind === 'pull' ? 'プル型' : 'エージェント'}</td>
+            <td>{Number(s?.files) ? Number(s?.files).toLocaleString() : <span className="text-muted">未確定</span>}</td>
+            <td>{Number(s?.unacked) ? <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">{s?.unacked}</span> : <span className="text-muted">0</span>}</td>
+            <td className="text-xs text-muted">{s?.baseline_at ? iso(s.baseline_at) : '-'}</td>
+            <td className="text-xs">{s?.last_change ? <span className={s.important ? 'text-red-600' : 'text-muted'}>{ago(s.last_change)}{s.important ? '（重要）' : ''}</span> : <span className="text-muted">なし</span>}</td>
+          </tr>
+        ); })}
+      </tbody></table>
+    </Card>
+  );
+}
+
+async function HostView(hostId: string, range: number, selDay?: string, selArea?: string) {
+  const hrow = (await q<{ name: string; kind: string; address: string; baseline_at: Date | null; files: string; unacked: string; boot: Date | null; pkg: Date | null }>(
+    `SELECT h.name, h.kind, COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END,'') AS address,
+       h.file_baseline_at AS baseline_at, (SELECT count(*) FROM host_file_baseline b WHERE b.host_id=h.id) AS files,
+       (SELECT count(*) FROM host_file_day d WHERE d.host_id=h.id AND d.sev='critical' AND d.acked_at IS NULL AND d.day > current_date - 30) AS unacked,
+       h.boot_at AS boot, h.os_pkg_changed_at AS pkg
+     FROM hosts h LEFT JOIN pull_targets pt ON pt.host_id=h.id WHERE h.id=$1`, [hostId]))[0];
+  if (!hrow) return <Card title="ファイル改ざん">ホストが見つかりません。</Card>;
+  const name = hrow.name, address = hrow.address;
+
+  // Heatmap source: all of this host's day/path changes in the window.
+  const rows = await q<{ day: string; path: string; kind: string; sev: string; old_sha: string | null; new_sha: string | null }>(
+    `SELECT to_char(day,'YYYY-MM-DD') AS day, path, kind, sev, old_sha, new_sha
+     FROM host_file_day WHERE host_id=$1 AND day > current_date - ${range} ORDER BY day`, [hostId]);
+
+  // Build area×day cells + the ordered area/day axes.
+  const cells: Record<string, Record<string, HeatCell>> = {};
+  const areaSet = new Set<string>();
+  const dayTotals: Record<string, { total: number; exelib: number }> = {};
+  for (const r of rows) {
+    const area = pathArea(r.path);
+    areaSet.add(area);
+    const c = (cells[area] ??= {});
+    const cur = c[r.day] ?? { n: 0, sev: 'low' };
+    cur.n++;
+    if (SEV_RANK[r.sev] < SEV_RANK[cur.sev]) cur.sev = r.sev;
+    c[r.day] = cur;
+    const dt = (dayTotals[r.day] ??= { total: 0, exelib: 0 });
+    dt.total++; if (area === 'bin' || area === 'sbin' || area === 'lib') dt.exelib++;
+  }
+  const areas = [...AREA_ORDER.filter((a) => areaSet.has(a)), ...[...areaSet].filter((a) => !AREA_ORDER.includes(a)).sort()];
+  // Day axis: the last `range` calendar days (so an empty grid still reads as a timeline).
+  const days: string[] = [];
+  for (let i = range - 1; i >= 0; i--) days.push(new Date(Date.now() - i * 86400_000).toISOString().slice(0, 10));
+  const maintDays = new Set<string>();
+  if (hrow.boot) maintDays.add(iso(hrow.boot));
+  if (hrow.pkg) maintDays.add(iso(hrow.pkg));
+
+  // Maintenance correlation label for a given day: confirmed (reboot/pkg timestamp on that day), else a
+  // heuristic candidate when the day's changes are dominated by executables/libraries (looks like an update).
+  const maintLabel = (day: string): string => {
+    if (maintDays.has(day)) return '更新/再起動あり（確定）';
+    const dt = dayTotals[day];
+    if (dt && dt.total >= 10 && dt.exelib / dt.total >= 0.7) return '更新で説明可能（候補・実行/ライブラリが多数）';
+    return '未説明（要確認）';
+  };
+
+  // Selected cell detail.
+  const detail = selDay && selArea
+    ? rows.filter((r) => r.day === selDay && pathArea(r.path) === selArea)
+        .sort((a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev] || a.path.localeCompare(b.path))
+    : [];
+  const pick: PickRow[] = detail.map((d, i) => ({
+    id: `${d.day}:${d.path}:${i}`, hostId, host: name, address, label: d.path,
+    sub: `${SEV_LABEL[d.sev]}・${KIND_LABEL[d.kind] ?? d.kind}・${CATEGORY_LABEL[pathCategory(d.path)]}`,
+    path: d.path, changeKind: d.kind, sev: d.sev, oldSha: d.old_sha, newSha: d.new_sha, day: d.day,
+    category: CATEGORY_LABEL[pathCategory(d.path)], maint: maintLabel(d.day),
+  }));
+
+  // Live (intra-day, since the daily basepoint) diff for THIS host — today's changes before the snapshot.
+  const live = await q<{ path: string; old_sha: string | null; new_sha: string | null; kind: string }>(
+    `SELECT COALESCE(b.path, s.path) AS path, s.sha AS old_sha, b.sha AS new_sha,
+            CASE WHEN b.path IS NULL THEN 'removed' WHEN s.path IS NULL THEN 'added' ELSE 'changed' END AS kind
+     FROM host_file_baseline b FULL OUTER JOIN host_file_snap s ON s.host_id=b.host_id AND s.path=b.path
+     WHERE COALESCE(b.host_id, s.host_id)=$1 AND b.sha IS DISTINCT FROM s.sha LIMIT 500`, [hostId]);
+
+  return (
+    <>
+      <Card title="対象ホスト（ファイル改ざん）">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          <span className="font-medium"><Masked kind="host">{name}</Masked></span>
+          <span className="text-xs text-muted">{hrow.kind === 'pull' ? 'プル型' : 'エージェント'}</span>
+          <span className="text-xs text-muted">監視 {Number(hrow.files).toLocaleString()} ファイル</span>
+          <span className="text-xs text-muted">基点 {hrow.baseline_at ? iso(hrow.baseline_at) : '-'}</span>
+          {Number(hrow.unacked) > 0 && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">未確認重大 {hrow.unacked}</span>}
+          {live.length > 0 && <span className="text-xs text-amber-600 dark:text-amber-400">本日の未確定差分 {live.length}件（基点以降）</span>}
+        </div>
+        <div className="mt-2 flex items-center gap-2 text-xs">
+          <span className="text-muted">期間</span>
+          {[30, 60, 90].map((r) => <Link key={r} href={`/integrity?host=${hostId}&range=${r}${selDay ? `&day=${selDay}` : ''}${selArea ? `&area=${encodeURIComponent(selArea)}` : ''}`} className={`rounded-full border px-2 py-0.5 ${range === r ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{r}日</Link>)}
+        </div>
       </Card>
 
-      <Card title={`現在の変化（前回の基点${basepoint ? ` ${basepoint}` : ''} 以降・ホスト別）`}>
-        {live.length === 0 ? (
-          <p className="text-sm text-green-600">✅ すべてのホストで、基点から現在までのファイル変化はありません。</p>
-        ) : (
-          <>
-            <p className="mb-3 text-xs text-muted">受信した最新ハッシュと基点を突き合わせた<b>現時点の差分</b>です（最大 {live.length} 件表示）。</p>
-            <HostDiffList rows={live} />
-          </>
-        )}
+      <Card title={`領域×日ヒートマップ（直近${range}日）`}>
+        {rows.length === 0
+          ? <p className="text-sm text-green-600">✅ 直近{range}日、このホストで記録された日次のファイル変化はありません。</p>
+          : (<>
+              <p className="mb-2 text-xs text-muted">行＝パス領域（認証情報・永続化などの機微な領域は分離）、列＝日。セルをタップするとその日・その領域の差分を調査できます。</p>
+              <FileHeatmap host={hostId} range={range} areas={areas} days={days} cells={cells} maintDays={maintDays} sel={{ day: selDay, area: selArea }} />
+            </>)}
       </Card>
 
-      <Card title="日次の変化（履歴）">
-        {days.length === 0 ? (
-          <p className="text-sm text-muted">まだ日次スナップショットの履歴がありません（初回の確定差分は次回の日次処理時刻から記録されます）。</p>
-        ) : (
-          <>
-            <form className="mb-3 flex flex-wrap items-center gap-2 text-sm" action="/integrity">
-              <span className="text-muted">日付</span>
-              <select name="day" defaultValue={day} className="input sm:w-auto">{days.map((d) => <option key={d} value={d}>{d}</option>)}</select>
-              <button className="btn">表示</button>
-              <span className="ml-auto text-xs text-muted">{day}：変化 {hist.length}件</span>
-            </form>
-            {hist.length === 0 ? <p className="text-sm text-green-600">✅ {day} は前日からの変化はありませんでした。</p> : <HostDiffList rows={hist} />}
-          </>
-        )}
-      </Card>
-
-      <Card title="ホスト別のベースライン状態">
-        <table className="tbl"><thead><tr><th>ホスト</th><th>種別</th><th>監視ファイル</th><th>ベースライン確定</th><th>最後の変化</th></tr></thead><tbody>
-          {hosts.map((h) => (
-            <tr key={h.id}>
-              <td><Link href={`/hosts/${h.id}`} className="text-accent"><Masked kind="host">{h.name}</Masked></Link></td>
-              <td className="text-xs text-muted">{h.kind === 'pull' ? 'プル型' : 'エージェント'}</td>
-              <td>{Number(h.files) ? Number(h.files).toLocaleString() : <span className="text-muted">未確定</span>}</td>
-              <td className="text-xs text-muted">{h.baseline_at ? new Date(h.baseline_at).toISOString().slice(0, 10) : '-'}</td>
-              <td className="text-xs">{h.last_change ? <span className={h.important ? 'text-red-600' : 'text-muted'}>{ago(h.last_change)}{h.important ? '（重要）' : ''}</span> : <span className="text-muted">なし</span>}</td>
-            </tr>
-          ))}
-        </tbody></table>
-      </Card>
+      {selDay && selArea && (
+        <Card title={`${selDay} ・ ${selArea} の変化（${detail.length}件）`}>
+          {detail.length === 0 ? <p className="text-sm text-muted">この日・領域の変化はありません。</p> : (<>
+            <p className="mb-2 text-xs">
+              <span className="text-muted">この日の更新相関：</span>
+              <span className={/確定|候補/.test(maintLabel(selDay)) ? 'font-medium text-emerald-600 dark:text-emerald-400' : 'font-medium text-amber-600 dark:text-amber-400'}>{maintLabel(selDay)}</span>
+              <span className="text-muted">（最終判断はホスト側 rpm -V / dnf history 等で。下のプロンプトが手順化します）</span>
+            </p>
+            <ul className="mb-3 divide-y divide-line text-sm">
+              {detail.map((d, i) => (
+                <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev]}`}>{SEV_LABEL[d.sev]}</span>
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
+                  <span className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{CATEGORY_LABEL[pathCategory(d.path)]}</span>
+                  <span className="min-w-0 flex-1 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></span>
+                  <span className="whitespace-nowrap font-mono text-[11px] text-muted">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
+                  <form action={ackFileChange} className="shrink-0">
+                    <input type="hidden" name="day" value={d.day} /><input type="hidden" name="host_id" value={hostId} /><input type="hidden" name="path" value={d.path} />
+                    <button className="btn-ghost text-xs">確認済み</button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+            <PromptPicker kind="file" rows={pick} />
+          </>)}
+        </Card>
+      )}
     </>
   );
 }

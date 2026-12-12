@@ -22,6 +22,47 @@ export function pathSeverity(p: string): Sev {
   return 'low';
 }
 
+// Path "area" bucket for the area×day heatmap. Top-level dirs, with the security-sensitive subtrees
+// (ssh config/keys, sudoers, cron, systemd) split out so they never hide inside a broad /etc or /home.
+// Generic / OS-agnostic (no host-specific paths).
+export function pathArea(p: string): string {
+  if (/\/\.ssh\//.test(p)) return 'ssh-keys';
+  if (/^\/etc\/ssh\//.test(p)) return 'etc/ssh';
+  if (/^\/etc\/sudoers(\.d\/.*|)$/.test(p)) return 'etc/sudoers';
+  if (/^\/etc\/(cron|crontab)/.test(p) || /^\/var\/spool\/cron/.test(p)) return 'cron';
+  if (/^\/(etc|lib|usr\/lib)\/systemd\//.test(p)) return 'systemd';
+  if (/^\/etc\//.test(p)) return 'etc';
+  if (/^\/(usr\/local\/|usr\/)?sbin\//.test(p)) return 'sbin';
+  if (/^\/(usr\/local\/|usr\/)?bin\//.test(p)) return 'bin';
+  if (/^\/(lib|lib64|usr\/lib|usr\/lib64|usr\/local\/lib)\//.test(p)) return 'lib';
+  if (/^\/boot\//.test(p)) return 'boot';
+  if (/^\/root\//.test(p)) return 'root';
+  if (/^\/home\//.test(p)) return 'home';
+  if (/^\/(tmp|var\/tmp)\//.test(p) || /^\/dev\/shm\//.test(p)) return 'tmp';
+  if (/^\/var\//.test(p)) return 'var';
+  if (/^\/opt\//.test(p)) return 'opt';
+  const seg = p.replace(/^\/+/, '').split('/')[0];
+  return seg ? seg.slice(0, 24) : 'other';
+}
+
+// Risk category of a change, independent of the area, for the sensitivity tag the analyst reads first.
+export type FileCategory = 'identity' | 'persistence' | 'executable' | 'library' | 'config' | 'boot' | 'data' | 'temp' | 'other';
+export function pathCategory(p: string): FileCategory {
+  if (/\/\.ssh\/(authorized_keys2?|id_[A-Za-z0-9_]+)$/.test(p) || /\/etc\/sudoers(\.d\/.*|)$/.test(p) || /\/etc\/(passwd|shadow|group|gshadow)$/.test(p) || /\/etc\/ssh\/sshd_config$/.test(p)) return 'identity';
+  if (/\/etc\/(cron|crontab)/.test(p) || /^\/var\/spool\/cron/.test(p) || /systemd\//.test(p) || /\/\.ssh\//.test(p) || /\/ld\.so\.preload$/.test(p) || /\/etc\/profile|\/\.bashrc$|\/\.bash_profile$|rc\.local$/.test(p)) return 'persistence';
+  if (/^\/(usr\/local\/|usr\/)?s?bin\//.test(p)) return 'executable';
+  if (/^\/(lib|lib64|usr\/lib|usr\/lib64|usr\/local\/lib)\//.test(p)) return 'library';
+  if (/^\/boot\//.test(p)) return 'boot';
+  if (/^\/(tmp|var\/tmp)\//.test(p) || /^\/dev\/shm\//.test(p)) return 'temp';
+  if (/^\/etc\//.test(p)) return 'config';
+  if (/^\/(var|home|root|opt)\//.test(p)) return 'data';
+  return 'other';
+}
+export const CATEGORY_LABEL: Record<FileCategory, string> = {
+  identity: '認証情報', persistence: '永続化', executable: '実行ファイル', library: 'ライブラリ',
+  config: '設定', boot: 'ブート', data: 'データ', temp: '一時領域', other: 'その他',
+};
+
 const nul = (x: string) => x.replace(/\u0000/g, '');
 const SEV_LABEL: Record<Sev, string> = { critical: '重大', high: '高', medium: '中', low: '低' };
 
