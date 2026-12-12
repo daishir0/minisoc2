@@ -357,6 +357,18 @@ export async function ingestReport(host: HostRow, r: Report): Promise<{ packages
     await raiseAlert({ kind: 'agent', severity: 'medium', hostId: host.id, title: `[${host.name}] エージェントの自己更新に失敗`, detail: r.update.error, dedupeKey: `update:${host.id}:${r.update.latest}:${r.update.error}` });
   }
   await ingestFiles(host, r.files, !!r.filesTruncated);
+  // Maintenance-window signals for correlation (see migration 055): persist the approximate boot time and a
+  // fingerprint of the OS package set, so a recent reboot / package upgrade can discount the benign findings
+  // that normally follow it (deleted-binary, log-volume spike).
+  const isOsPkg = (e: string) => e === 'rpm' || e === 'dpkg' || e === 'apk' || /^(Debian|Ubuntu|Alpine):/.test(e);
+  const osFp = sha256hex(r.packages.filter((p) => isOsPkg(p.ecosystem)).map((p) => `${p.ecosystem}\t${p.name}\t${p.version}`).sort().join('\n'));
+  const up = Math.max(0, Math.round(Number(r.host?.uptimeSec) || 0));
+  await q(
+    `UPDATE hosts SET
+       boot_at = CASE WHEN $2 > 0 THEN now() - ($2 || ' seconds')::interval ELSE boot_at END,
+       os_pkg_changed_at = CASE WHEN os_pkg_fp IS NOT NULL AND os_pkg_fp <> $3 THEN now() ELSE os_pkg_changed_at END,
+       os_pkg_fp = $3
+     WHERE id=$1`, [host.id, up, osFp]);
   return { packages: pkgs.size, advisories: r.osAdvisories?.length ?? null };
 }
 

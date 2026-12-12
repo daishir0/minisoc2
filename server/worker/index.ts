@@ -522,8 +522,13 @@ async function logSpikes() {
         AND max(n) FILTER (WHERE day = $1::date) >= $3`,
     [y, pol.webSpikeMult, minFloor],
   ).then((rs) => rs.filter((s) => Number(s.n) >= floorFor(s.key)));
+  // Exclude configured noisy sources (default: minisoc2's own agent/server units) so the monitor does not
+  // flag its own journal churn as a threat. Keyed 'source:<source>'; init.scope is intentionally NOT excluded
+  // by default (that would hide a genuinely flapping service) but an operator can add it to the list.
+  const ignoreSrc = new Set(pol.logSpikeIgnoreSources ?? []);
+  const kept = spikes.filter((s) => !(s.key.startsWith('source:') && ignoreSrc.has(s.key.slice('source:'.length))));
   const reviewed = new Set((await q<{ topic: string }>('SELECT topic FROM log_threat_review')).map((r) => r.topic));
-  for (const s of spikes) {
+  for (const s of kept) {
     const mult = (Number(s.n) / Math.max(1, Number(s.avg))).toFixed(1);
     // If a log-volume spike is just HTTP access lines full of scanner probes (.env/.git/phpinfo), it is the
     // same reconnaissance seen on the web side — classify it as 偵察, not a threat (item 5).
@@ -550,7 +555,7 @@ async function logSpikes() {
     });
   }
   await setSetting('last_spike_check', { day: y });
-  if (spikes.length) log(`log spikes: ${spikes.length}`);
+  if (kept.length) log(`log spikes: ${kept.length}${kept.length !== spikes.length ? ` (${spikes.length - kept.length} ignored)` : ''}`);
 }
 
 // Daily web-traffic analytics (push + pull hosts alike, from web_daily/web_ip_daily). Compares the latest
