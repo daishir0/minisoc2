@@ -114,6 +114,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <Field label="ストレージ逼迫アラートのしきい値（%）" hint="監視対象ホストのいずれかのボリュームの使用率がこの値以上になると『逼迫』アラート（資産▸ストレージの赤バッジ＋即時メール）を出します。下回ると自動で解消します。既定90%。"><input name="diskUsageAlertPercent" type="number" min={50} max={99} className="input" defaultValue={p.diskUsageAlertPercent ?? 90} /></Field>
           <Field label="証明書 期限警告（日）" hint="TLS証明書が失効まで何日以内になったら警告（高）を出すか。既定7日。失効済みは常に緊急。この日数より前には出しません。"><input name="certExpiryDays" type="number" min={1} max={365} className="input" defaultValue={p.certExpiryDays ?? 7} /></Field>
           <Field label="改ざん検知：1回の最大ファイル数（プル型ホスト用）" hint="プル型（SSH読み取り専用）ホストの改ざん検知で、1回の収集にハッシュ化する上限ファイル数。既定8000。監視対象がこれを超えると一部が未収集になるため、超過時は通知します（上限引き上げ、または除外パスの見直しで対応）。※ 通常（エージェント）型には適用されません。"><input name="aideFileMax" type="number" min={100} max={200000} className="input" defaultValue={p.aideFileMax ?? 8000} /></Field>
+          <Field label="保守ウィンドウ（分）" hint="ホストの再起動またはパッケージ更新の直後この分数は、相関インシデントの判定で『削除済みバイナリ稼働』『ログ量スパイク』を減点します（更新直後は正常挙動のため誤検知抑制）。該当アラート自体は消えません。既定60分、0で無効。"><input name="maintenanceWindowMin" type="number" min={0} max={1440} className="input" defaultValue={p.maintenanceWindowMin ?? 60} /></Field>
+          <Field label="ログ量スパイク検知から除外するソース" hint="自分自身（minisoc2エージェント）の起動/停止ログなど、脅威ではない既知ノイズのソースを除外します。改行かカンマ区切り。例：journal:minisoc2-agent-wait.service。※ init.scope は既定では除外しません（正規サービスの異常な再起動を見逃さないため。必要なら journal:init.scope を追加）。"><textarea name="logSpikeIgnoreSources" rows={2} className="input font-mono" defaultValue={(p.logSpikeIgnoreSources ?? []).join('\n')} placeholder="journal:minisoc2-agent-wait.service" /></Field>
           <button className="btn">保存</button>
         </ActionForm>
       </Card>

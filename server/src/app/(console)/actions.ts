@@ -90,6 +90,8 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
     webSpikeMult: cur.webSpikeMult, webTransferMB: cur.webTransferMB, fail2banBanFloor: cur.fail2banBanFloor,
     certExpiryDays: num('certExpiryDays', 1, 365, cur.certExpiryDays ?? 7),
     aideFileMax: num('aideFileMax', 100, 200000, cur.aideFileMax ?? 8000),
+    maintenanceWindowMin: num('maintenanceWindowMin', 0, 1440, cur.maintenanceWindowMin ?? 60),
+    logSpikeIgnoreSources: String(fd.get('logSpikeIgnoreSources') ?? '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean).slice(0, 100),
   };
   await setSetting('policy', next);
   revalidatePath('/settings');

@@ -5,6 +5,7 @@
 // when active-threat signals (netconn/proc/log/file) line up.
 import { q } from './db';
 import { raiseAlert } from './alerts';
+import { getPolicy } from './settings';
 
 const WINDOW_H = 6;
 // Per-signal-kind weight. Active-threat kinds are heavy; pure operational kinds (crypto/state/baseline) are
@@ -16,13 +17,36 @@ const KIND_JA: Record<string, string> = { netconn: '不審な通信先', proc: '
 export async function correlateIncidents(): Promise<number> {
   const today = new Date().toISOString().slice(0, 10);
   // Open alerts in the window, by host. 'file' is represented via host_file_day criticals folded in below.
-  const rows = await q<{ host_id: string; name: string; kind: string; title: string; created_at: Date }>(
-    `SELECT a.host_id, h.name, a.kind, a.title, a.created_at
+  const rows = await q<{ host_id: string; name: string; kind: string; title: string; dedupe_key: string; created_at: Date }>(
+    `SELECT a.host_id, h.name, a.kind, a.title, a.dedupe_key, a.created_at
      FROM alerts a JOIN hosts h ON h.id=a.host_id
      WHERE a.status='open' AND a.host_id IS NOT NULL AND a.kind<>'incident'
        AND a.created_at > now() - ($1 || ' hours')::interval AND NOT h.disabled`, [String(WINDOW_H)]);
+
+  // Maintenance-window suppression: right after a reboot or package upgrade, a "deleted binary running"
+  // (proc) and a "log volume spike" (log) are the normal side-effects of maintenance, not an attack. Within
+  // the window we drop ONLY those two benign sub-signals from the score (not the whole kind), so a genuine
+  // threat co-occurring during maintenance still correlates via its other signals. The base alerts are left
+  // untouched (still visible); only their contribution to the incident score is removed.
+  const winMin = (await getPolicy()).maintenanceWindowMin ?? 60;
+  const maint = new Set<string>();
+  if (winMin > 0) {
+    const hostIds = [...new Set(rows.map((r) => r.host_id))];
+    if (hostIds.length) {
+      const mr = await q<{ id: string }>(
+        `SELECT id FROM hosts WHERE id = ANY($1::uuid[])
+           AND (boot_at > now() - ($2 || ' minutes')::interval OR os_pkg_changed_at > now() - ($2 || ' minutes')::interval)`,
+        [hostIds, String(winMin)]);
+      for (const m of mr) maint.add(m.id);
+    }
+  }
+  const benignInMaint = (kind: string, dedupe: string, title: string) =>
+    (kind === 'proc' && /:deleted-exe:/.test(dedupe)) ||
+    (kind === 'log' && (/^(spike|logack):/.test(dedupe) || /ログ量/.test(title)));
+
   const byHost = new Map<string, { name: string; kinds: Map<string, string[]> }>();
   for (const r of rows) {
+    if (maint.has(r.host_id) && benignInMaint(r.kind, r.dedupe_key, r.title)) continue; // maintenance side-effect
     const g = byHost.get(r.host_id) ?? { name: r.name, kinds: new Map() };
     const arr = g.kinds.get(r.kind) ?? [];
     if (arr.length < 3) arr.push(r.title);

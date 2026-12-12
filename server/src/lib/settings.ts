@@ -42,6 +42,8 @@ export interface PolicySettings {
   fail2banBanFloor: number;
   certExpiryDays: number; // TLS 証明書: 失効まで何日以内で警告（高）を出すか。失効済みは常に緊急。
   aideFileMax: number;    // プル型の改ざん検知: 1回の収集でハッシュする最大ファイル数（超過時は通知）
+  maintenanceWindowMin: number;    // 再起動/パッケージ更新の直後この分数は、相関で「削除済みバイナリ稼働」「ログ量スパイク」を減点（0で無効）
+  logSpikeIgnoreSources: string[]; // ログ量スパイク検知から除外するソース（例 journal:minisoc2-agent-wait.service。自分自身のノイズ抑制）
 }
 
 export const DEFAULT_MAIL: MailSettings = {
@@ -50,6 +52,7 @@ export const DEFAULT_MAIL: MailSettings = {
 
 export const DEFAULT_POLICY: PolicySettings = {
   screenLevel: 'critical', mailLevel: 'critical', watchAlwaysImmediate: false, notifyKev: true, staleHours: 26, fullRematchHour: 6, logRetentionDays: 30, diskGuardPercent: 90, diskUsageAlertPercent: 90, ignoreIps: [], digestHour: 8, osvCacheHours: 20, defaultAllowedIps: [],
+  maintenanceWindowMin: 60, logSpikeIgnoreSources: ['journal:minisoc2-agent-wait.service', 'journal:minisoc2.service', 'journal:minisoc2-worker.service'],
   webReqFloor: 300, web4xxFloor: 300, web5xxFloor: 30, webSpikeMult: 3, webTransferMB: 300, fail2banBanFloor: 20,
   certExpiryDays: 7,
   aideFileMax: 8000,
