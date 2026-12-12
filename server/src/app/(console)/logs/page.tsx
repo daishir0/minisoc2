@@ -7,7 +7,7 @@ import { q } from '@/lib/db';
 import { rawIngestPaused } from '@/lib/logs';
 import { RULES } from '@/lib/rules';
 import { getPolicy } from '@/lib/settings';
-import { alertFormAction, trustIp, reviewLogThreatBenign } from '../actions';
+import { alertFormAction } from '../actions';
 
 const IP_RE = /(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4}:[0-9a-f:]{2,38})(?!.*\d{1,3}(?:\.\d{1,3}){3})/i;
 
@@ -55,8 +55,6 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
               };
             })}
             ackAction={alertFormAction}
-            trustAction={trustIp}
-            benignAction={reviewLogThreatBenign}
           />
         )}
       </Card>

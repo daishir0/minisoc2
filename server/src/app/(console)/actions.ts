@@ -285,6 +285,7 @@ export async function setAlertStatus(ids: string[], status: 'open' | 'ack' | 're
   await requireUser();
   await q('UPDATE alerts SET status=$2 WHERE id = ANY($1::bigint[])', [ids, status]);
   revalidatePath('/alerts');
+  revalidatePath('/incidents');
 }
 
 export async function alertFormAction(fd: FormData): Promise<void> {

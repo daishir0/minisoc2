@@ -5,6 +5,7 @@ import { Card, Sev, ago } from '@/components/ui';
 import { Masked } from '@/components/Mask';
 import { q } from '@/lib/db';
 import { IMPORTANT_ALERT } from '@/lib/navcounts';
+import { AlertPromptPicker } from '@/components/AlertPromptPicker';
 import { alertFormAction, trustIp } from '../actions';
 
 // Pull a trailing IP out of a log-alert title so "自分です（このIPを信頼）" can be offered inline.
@@ -27,6 +28,26 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
     [status],
   );
   const otherN = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM alerts WHERE status='open' AND NOT ${IMPORTANT}`))[0].n);
+  // Resolve host name + address for the rows that have a host, so each can get a host-guarded investigation
+  // prompt. Done as a separate lookup (not a JOIN) because `hosts` also has a `kind` column, which would make
+  // the bare `kind`/`severity` in IMPORTANT_ALERT ambiguous.
+  const hostIds = [...new Set(rows.map((r) => r.host_id).filter((x): x is string => !!x))];
+  const hmap = new Map<string, { host: string; address: string }>();
+  if (hostIds.length) {
+    const hs = await q<{ id: string; host: string; address: string }>(
+      `SELECT h.id, h.name AS host, COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END, '') AS address
+       FROM hosts h LEFT JOIN pull_targets pt ON pt.host_id=h.id WHERE h.id = ANY($1)`,
+      [hostIds],
+    );
+    for (const r of hs) hmap.set(r.id, { host: r.host, address: r.address });
+  }
+  const pickRows = rows
+    .filter((a) => a.host_id)
+    .map((a) => ({
+      id: a.id, hostId: a.host_id, host: a.host_id ? (hmap.get(a.host_id)?.host ?? null) : null,
+      address: a.host_id ? (hmap.get(a.host_id)?.address ?? '') : '',
+      kind: a.kind, severity: a.severity, title: a.title, detail: a.detail, agoText: ago(a.created_at),
+    }));
   return (
     <>
       <ExploreTabs />
@@ -42,6 +63,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
     >
       {tab === 'open' && <p className="mb-3 text-xs text-muted">KEV・緊急・侵入の兆候・監視の停止など、すぐ通知する対象の未対応アラートです。高以下は「その他」にあります。</p>}
       {tab === 'other' && <p className="mb-3 text-xs text-muted">通知の対象外（高以下・情報）の未対応アラートです。日次まとめと詳細画面でのみ扱います。</p>}
+      {pickRows.length > 0 && <AlertPromptPicker alerts={pickRows} />}
       {rows.length === 0 ? <p className="text-sm text-muted">該当するアラートはありません。</p> : (
         <ul className="divide-y divide-line">
           {rows.map((a) => (
@@ -68,7 +90,6 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
                 <form action={alertFormAction} className="flex gap-1">
                   <input type="hidden" name="id" value={a.id} />
                   {status !== 'ack' && <button name="status" value="ack" className="btn-ghost">確認済み</button>}
-                  {status !== 'resolved' && <button name="status" value="resolved" className="btn-ghost">解決</button>}
                   {status !== 'open' && <button name="status" value="open" className="btn-ghost">未対応に戻す</button>}
                 </form>
               </div>
