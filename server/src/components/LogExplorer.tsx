@@ -69,6 +69,22 @@ export function LogExplorer({ hosts, ruleTitles, initialHost, initialCat }: { ho
     if (Object.keys(seed).length) setFilters(seed);
   }, []);
 
+  // Follow the page-level host switcher (HostSubTabs, ?host=): when the host prop CHANGES after mount, re-seed
+  // the whole explorer to that host's view (or back to the fleet view for 全ホスト). Skips the first mount so
+  // the initial useState seeding and the "調べる" drill (LOG_FOCUS_EVENT) are left intact.
+  const mounted = useRef(false);
+  const prevHost = useRef<string | undefined>(initialHost);
+  useEffect(() => {
+    if (!mounted.current) { mounted.current = true; prevHost.current = initialHost; return; }
+    if (initialHost === prevHost.current) return;
+    prevHost.current = initialHost;
+    const d = !!initialHost;
+    setMeasure('logs');
+    setDim(d ? 'source' : 'host'); setChart(d ? 'line' : 'bar'); setRange(d ? '7' : '30'); setMode(d ? 'total' : 'ratio');
+    setFilters(d ? { host: initialHost as string, ...(initialCat ? { cat: initialCat } : {}) } : {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialHost, initialCat]);
+
   // "調べる" (investigate this anomaly) → switch the graph to the SAME event-trend view the alert-mail link
   // opens on: this source's volume over the last 7 days (per-source line, total), with the anomaly's
   // host/source/cat/day applied. Then scroll the graph into view. (Ordinary in-graph drills don't fire this.)
