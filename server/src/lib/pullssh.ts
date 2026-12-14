@@ -355,7 +355,7 @@ export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ o
   step({ step: 'prepare', status: 'ok', detail: `${t.ssh_user}@${t.ssh_host}:${t.ssh_port}（${t.auth === 'key' ? 'PEM鍵' : 'パスワード'}認証）` });
   const policy = await getPolicy();
   const aideCap = policy.aideFileMax ?? 8000;
-  const res = await runRemote(t, buildScript(t, aideCap), 180_000, step);
+  const res = await runRemote(t, buildScript(t, aideCap), (policy.pullTimeoutSec ?? 180) * 1000, step);
   if (res.code !== 0 && !res.stdout.includes('@@DONE@@')) {
     const err = res.stderr || `ssh exit ${res.code}`;
     await q('UPDATE pull_targets SET last_poll_at=now(), last_error=$2 WHERE host_id=$1', [hostId, err]);

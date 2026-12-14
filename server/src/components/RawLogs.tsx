@@ -21,7 +21,7 @@ const CHIP_LABEL: Record<string, (v: string, ctx: Ctx) => string> = {
 };
 interface Ctx { hosts: Record<string, string>; ruleTitles: Record<string, string> }
 
-export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; vhosts: string[]; retentionDays: number }) {
+export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; vhosts: string[]; retentionDays: number; initialHost?: string }) {
   const [filter, setFilter] = useState<LogFilter>({});
   const [lines, setLines] = useState<Line[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -36,6 +36,18 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays }: { hosts: R
     return () => window.removeEventListener(LOG_EVENT, on);
   }, []);
 
+  // The target host is owned by the page's 3rd-level host switcher (HostSubTabs, ?host=), not by a selector
+  // here — so follow it: when the host prop changes after mount, patch filter.host (keeping the other raw-log
+  // filters) and refetch. Skips first mount (readLogFilter already seeded host from the URL).
+  const mounted = useRef(false);
+  const prevHost = useRef<string | undefined>(initialHost);
+  useEffect(() => {
+    if (!mounted.current) { mounted.current = true; prevHost.current = initialHost; return; }
+    if (initialHost === prevHost.current) return;
+    prevHost.current = initialHost;
+    setFilter((f) => { const n = { ...f }; if (initialHost) n.host = initialHost; else delete n.host; return n; });
+  }, [initialHost]);
+
   useEffect(() => {
     const id = ++reqId.current;
     setLoading(true);
@@ -48,7 +60,8 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays }: { hosts: R
       .finally(() => { if (id === reqId.current) setLoading(false); });
   }, [filter]);
 
-  const conds = (Object.keys(filter) as LogField[]).filter((k) => k !== 'hours' && filter[k]);
+  // 'host' is driven by the top host switcher (shown as a static label), so it is not a removable chip here.
+  const conds = (Object.keys(filter) as LogField[]).filter((k) => k !== 'hours' && k !== 'host' && filter[k]);
   const hours = filter.hours ?? '24';
   const set = (patch: LogFilter) => applyLogFilter(patch, { scroll: false });
   const hostName = filter.host ? (hosts[filter.host] ?? '') : '';
@@ -67,11 +80,8 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays }: { hosts: R
         </div>
       )}
 
+      <div className="mb-2 text-xs text-muted">対象ホスト：<span className="font-medium text-fg">{filter.host ? <Masked kind="host">{hostName || filter.host}</Masked> : '全ホスト'}</span>（上の「ホスト」タブで切替）</div>
       <form className="mb-3 grid grid-cols-2 gap-2 text-sm sm:flex sm:flex-wrap" onSubmit={(e) => e.preventDefault()}>
-        <select value={filter.host ?? ''} onChange={(e) => set({ host: e.target.value })} className="input sm:w-auto">
-          <option value="">ホスト：すべて</option>
-          {Object.entries(hosts).map(([id, name]) => <option key={id} value={id}><Masked kind="host">{name}</Masked></option>)}
-        </select>
         <select value={filter.cat ?? ''} onChange={(e) => set({ cat: e.target.value })} className="input sm:w-auto">
           <option value="">カテゴリ：すべて</option>{Object.keys(CAT_LABEL).map((k) => <option key={k} value={k}>{CAT_LABEL[k]}</option>)}
         </select>
