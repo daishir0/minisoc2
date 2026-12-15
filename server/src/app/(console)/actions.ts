@@ -13,7 +13,7 @@ import { sendMail } from '@/lib/mail';
 import { randomToken, sha256hex } from '@/lib/secrets';
 import { VEX_JUSTIFICATIONS } from '@/lib/vex';
 import { parseTaskKey } from '@/lib/tasks';
-import { encryptPassword, getMail, getPolicy, setSetting, type MailSettings, type PolicySettings } from '@/lib/settings';
+import { encryptPassword, getMail, getPolicy, setSetting, getIntegrations, type Integrations, type IntegrationKey, type MailSettings, type PolicySettings } from '@/lib/settings';
 import { parseAllowList } from '@/lib/ipallow';
 
 export type Result = { ok?: string; error?: string; token?: string; id?: string };
@@ -98,6 +98,22 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
   revalidatePath('/settings');
   const bad = parseAllowList(String(fd.get('defaultAllowedIps') ?? '')).bad;
   return { ok: bad.length ? `保存しました。無効な許可IPは無視しました：${bad.slice(0, 5).join(', ')}` : '保存しました。' };
+}
+
+// Third-party API keys: a non-empty value sets (encrypts) the key; an empty value keeps the current one
+// (so the masked form never wipes a saved key); the per-key 「削除」 checkbox removes it (→ falls back to env).
+export async function saveIntegrations(_: Result, fd: FormData): Promise<Result> {
+  await requireUser();
+  const next: Integrations = { ...(await getIntegrations()) };
+  for (const k of ['wordfence', 'wpscan', 'nvd', 'github'] as IntegrationKey[]) {
+    if (fd.get(`${k}_clear`) === 'on') { delete next[k]; continue; }
+    const v = String(fd.get(k) ?? '').trim();
+    if (v) next[k] = encryptPassword(v);
+  }
+  await setSetting('integrations', next);
+  await opsEvent('APIキー（連携）設定を更新');
+  revalidatePath('/settings');
+  return { ok: '保存しました。' };
 }
 
 // --- Pull-type (read-only SSH) hosts ---

@@ -4,10 +4,11 @@ import { ActionForm } from '@/components/ActionForm';
 import { Card, SEV_LABEL } from '@/components/ui';
 import { currentUser, getTotp, listUsers } from '@/lib/auth';
 import { otpauthURL } from '@/lib/totp';
-import { getMail, getPolicy, type SevLevel } from '@/lib/settings';
+import Link from 'next/link';
+import { getMail, getPolicy, integrationStatus, INTEGRATION_ENV, type IntegrationKey, type SevLevel } from '@/lib/settings';
 import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
-import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction } from '../actions';
+import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, saveIntegrations } from '../actions';
 import { listPasskeys } from '@/lib/webauthn';
 import { PasskeyManager } from '@/components/PasskeyManager';
 
@@ -40,7 +41,18 @@ function Field({ label, children, hint }: { label: string; children: React.React
   );
 }
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ totp?: string; user?: string }> }) {
+const TABS: { k: string; label: string }[] = [
+  { k: 'notify', label: '通知・ルール' }, { k: 'integrations', label: '連携・APIキー' }, { k: 'account', label: 'アカウント・認証' },
+];
+// Per-key help so a user knows what each key is for, whether it is required, and where to get it (free vs not).
+const KEY_INFO: Record<IntegrationKey, { title: string; hint: string; placeholder: string }> = {
+  wordfence: { title: 'Wordfence Intelligence（WordPress 判定）', hint: 'WordPress のコア／プラグイン／テーマの脆弱性判定に使います。無料（個人・商用可）ですが登録が必要：wordfence.com でアカウント作成 → Integrations で API キーを発行。未設定だと WordPress は「棚卸しのみ（脆弱性判定なし）」になります。', placeholder: 'Wordfence API キー' },
+  wpscan: { title: 'WPScan（WordPress 詳細強化・任意）', hint: '任意。設定すると WordPress プラグイン/テーマの判定を補強します（Wordfence に無い項目・詳細）。無料枠は 1日25回程度のため、導入 slug を間引いて照会します。wpscan.com でアカウント作成 → API Token を発行。未設定でも Wordfence だけで判定できます。', placeholder: 'WPScan API トークン' },
+  nvd: { title: 'NVD（CVSS スコア取得の高速化・任意）', hint: '任意。CVE の CVSS スコア取得（NVD）のレート制限を緩和し、取り込みを高速化します（未設定でも動作、ただし低速）。nvd.nist.gov の「Request an API Key」で無料発行。', placeholder: 'NVD API キー' },
+  github: { title: 'GitHub（脆弱性照会の制限緩和・任意）', hint: '任意。CVE 横断照会で GitHub Advisory を引く際のレート制限を緩和します（未設定でも動作）。GitHub の Settings → Developer settings → Personal access tokens（権限不要・public 読み取りのみ）で発行。', placeholder: 'GitHub Personal Access Token' },
+};
+
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ totp?: string; user?: string; tab?: string }> }) {
   const mail = await getMail();
   const p = await getPolicy();
   // Cumulative open-finding counts per action line, so each dropdown option shows its real impact.
@@ -58,7 +70,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     medium: n.kev + n.crit + n.high + n.med,
     low: n.kev + n.crit + n.high + n.med + n.low,
   };
-  const { totp: totpState, user: userMsg } = await searchParams;
+  const sp = await searchParams;
+  const { totp: totpState, user: userMsg } = sp;
+  const tab = TABS.some((t) => t.k === sp.tab) ? sp.tab! : 'notify';
+  const intg = await integrationStatus();
   const user = await currentUser();
   const users = await listUsers();
   const totp = user ? await getTotp(user.id) : { enabled: false, secret: '' };
@@ -69,7 +84,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <Breadcrumbs items={[CRUMB.home, { label: '設定' }]} />
+    <div className="mb-4 flex flex-wrap gap-1 border-b border-line">
+      {TABS.map((t) => (
+        <Link key={t.k} href={`/settings?tab=${t.k}`} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t.k ? 'border-accent font-semibold' : 'border-transparent text-muted hover:text-fg'}`}>{t.label}</Link>
+      ))}
+    </div>
     <div className="grid gap-6 lg:grid-cols-2">
+      {tab === 'notify' && (<>
       <Card title="メール通知（Gmail）">
         <p className="mb-4 text-sm text-muted">
           Gmail の SMTP を<b>アプリパスワード</b>で使います（Google アカウント → セキュリティ → 2段階認証プロセス → アプリパスワード）。パスワードは暗号化して保存します。
@@ -120,6 +141,34 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <button className="btn">保存</button>
         </ActionForm>
       </Card>
+      </>)}
+
+      {tab === 'integrations' && (
+        <Card title="連携・APIキー">
+          <p className="mb-4 text-sm text-muted">外部の脆弱性データベースと連携するためのキーです。<b>キーは暗号化して保存</b>し、画面には表示しません（設定済みか否かだけ表示）。環境変数（.env）で設定済みの場合はそれも使われ、ここで入力した値が優先されます。</p>
+          <ActionForm action={saveIntegrations} className="space-y-4">
+            {(['wordfence', 'wpscan', 'nvd', 'github'] as IntegrationKey[]).map((k) => {
+              const st = intg[k];
+              const badge = st === 'ui' ? <span className="rounded bg-green-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（画面）</span>
+                : st === 'env' ? <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（環境変数 {INTEGRATION_ENV[k]}）</span>
+                : <span className="rounded bg-bg px-1.5 py-0.5 text-[11px] text-muted">未設定</span>;
+              return (
+                <div key={k} className="rounded-md border border-line p-3">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold">{KEY_INFO[k].title}</span>{badge}
+                  </div>
+                  <p className="mb-2 text-xs text-muted">{KEY_INFO[k].hint}</p>
+                  <input name={k} type="password" autoComplete="off" placeholder={st === 'none' ? KEY_INFO[k].placeholder : '変更する場合のみ入力（空欄で現状維持）'} className="input" />
+                  {st === 'ui' && <label className="mt-1.5 flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" name={`${k}_clear`} /> このキーを削除（環境変数があればそちらに戻る）</label>}
+                </div>
+              );
+            })}
+            <button className="btn">保存</button>
+          </ActionForm>
+        </Card>
+      )}
+
+      {tab === 'account' && (<>
       <Card title="ユーザー管理">
         <p className="mb-3 text-sm text-muted">ログインできる管理者です。<b>全員が同じ権限（管理者）</b>で、各自が自分のメール・パスワード・2段階認証を持ちます。操作は「変化の履歴（運用の記録）」に実行者付きで残ります。</p>
         {userMsg && USER_MSG[userMsg] && <p className={`mb-3 text-sm ${['self', 'last', 'pwerr', 'emailerr'].includes(userMsg) ? 'text-red-600' : 'text-green-600'}`}>{USER_MSG[userMsg]}</p>}
@@ -219,6 +268,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         ) : <p className="mb-3 text-sm text-muted">まだパスキーは登録されていません。</p>}
         <PasskeyManager />
       </Card>
+      </>)}
     </div>
     </>
   );

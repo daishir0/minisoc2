@@ -4,6 +4,7 @@
 import { q, tx } from './db';
 import { markFeed } from './feeds';
 import { compareVersions } from './version';
+import { integrationKey } from './settings';
 import type { Severity } from './severity';
 
 // Wordfence Intelligence v3 production feed. Free for personal & commercial use, but now requires a free
@@ -35,7 +36,7 @@ interface WfEntry { id?: string; title?: string; description?: string; cve?: str
 type Row = [string, string, string, string, string, boolean, string, boolean, string, string, number | null, string, string];
 
 export async function syncWordfence(): Promise<number> {
-  const key = (process.env.WORDFENCE_API_KEY ?? '').trim();
+  const key = await integrationKey('wordfence');
   if (!key) return 0; // not configured: WordPress plugins/themes stay inventory-only (no feed, no failing-feed alert)
   try {
     const ac = new AbortController();

@@ -70,6 +70,32 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
 }
 
 export const getMail = () => getSetting<MailSettings>('mail', DEFAULT_MAIL);
+
+// Third-party API keys (vulnerability feeds / enrichment). Stored encrypted in the settings table so they
+// can be set from the UI, with the matching environment variable as a fallback. A UI-set key takes
+// precedence over the env var. Never returned to the browser — the settings screen only shows whether each
+// is set, and from where.
+export type IntegrationKey = 'wordfence' | 'wpscan' | 'nvd' | 'github';
+export const INTEGRATION_ENV: Record<IntegrationKey, string> = { wordfence: 'WORDFENCE_API_KEY', wpscan: 'WPSCAN_API_KEY', nvd: 'NVD_API_KEY', github: 'GITHUB_TOKEN' };
+export type Integrations = Partial<Record<IntegrationKey, string>>; // encrypted blobs
+export const getIntegrations = () => getSetting<Integrations>('integrations', {});
+
+// The effective key value: UI-stored (decrypted) first, else the env var. '' when neither is set.
+export async function integrationKey(name: IntegrationKey): Promise<string> {
+  const stored = (await getIntegrations())[name];
+  if (stored) { try { const v = decrypt(stored); if (v) return v; } catch { /* corrupt — fall back to env */ } }
+  return (process.env[INTEGRATION_ENV[name]] ?? '').trim();
+}
+
+// Where each key comes from, for the settings UI indicator (never the value itself).
+export async function integrationStatus(): Promise<Record<IntegrationKey, 'ui' | 'env' | 'none'>> {
+  const stored = await getIntegrations();
+  const out = {} as Record<IntegrationKey, 'ui' | 'env' | 'none'>;
+  for (const k of Object.keys(INTEGRATION_ENV) as IntegrationKey[]) {
+    out[k] = stored[k] ? 'ui' : (process.env[INTEGRATION_ENV[k]] ?? '').trim() ? 'env' : 'none';
+  }
+  return out;
+}
 export const getPolicy = () => getSetting<PolicySettings>('policy', DEFAULT_POLICY);
 
 export function mailPassword(m: MailSettings): string {

@@ -6,6 +6,7 @@
 // covered over several days. No-op when the key is unset.
 import { q, tx } from './db';
 import { markFeed } from './feeds';
+import { integrationKey } from './settings';
 
 const MAX_PER_RUN = 20;
 const BASE = 'https://wpscan.com/api/v3';
@@ -28,7 +29,7 @@ async function fetchSlug(type: 'plugins' | 'themes', slug: string, key: string):
 }
 
 export async function syncWpscanEnrich(): Promise<number> {
-  const key = (process.env.WPSCAN_API_KEY ?? '').trim();
+  const key = await integrationKey('wpscan');
   if (!key) return 0;
   try {
     // Installed plugin/theme slugs, least-recently-refreshed in wp_vulns(wpscan) first.

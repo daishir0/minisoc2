@@ -5,6 +5,7 @@
 //   vex          : someone marked it "not affected" with a justification
 //   unknown      : no data source says anything about this CVE for the host (shown honestly, never as safe)
 import { q, q1 } from './db';
+import { integrationKey } from './settings';
 import { classifyComponent, fetchUbuntuCve, ubuntuVerdict, UBUNTU_CODENAME, type UbuntuCve } from './distro';
 
 //   potential : no advisory maps it yet, but the CVE's component is plainly in use (e.g. a kernel CVE
@@ -79,9 +80,10 @@ async function fetchJson(url: string, headers: Record<string, string> = {}): Pro
 
 export async function fetchExternal(cve: string): Promise<External> {
   const ext: External = { fetchedAt: new Date().toISOString(), nvd: null, ghsa: [], distro: { ubuntu: null }, errors: [] };
+  const [nvdKey, ghKey] = await Promise.all([integrationKey('nvd'), integrationKey('github')]);
   const [nvd, gh, ubuntu] = await Promise.allSettled([
-    fetchJson(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${cve}`, process.env.NVD_API_KEY ? { apiKey: process.env.NVD_API_KEY } : {}),
-    fetchJson(`https://api.github.com/advisories?cve_id=${cve}&per_page=20`, process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+    fetchJson(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${cve}`, nvdKey ? { apiKey: nvdKey } : {}),
+    fetchJson(`https://api.github.com/advisories?cve_id=${cve}&per_page=20`, ghKey ? { authorization: `Bearer ${ghKey}` } : {}),
     fetchUbuntuCve(cve),
   ]);
   if (ubuntu.status === 'fulfilled') ext.distro = { ubuntu: ubuntu.value };

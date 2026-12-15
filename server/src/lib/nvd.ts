@@ -3,7 +3,7 @@
 // by last-modified date. Progress is stored so a restart resumes where it stopped.
 import { markFeed } from './feeds';
 import { q } from './db';
-import { getSetting, setSetting } from './settings';
+import { getSetting, setSetting, integrationKey } from './settings';
 
 const API = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
 const PAGE = 2000;
@@ -34,7 +34,8 @@ async function fetchPage(params: Record<string, string>): Promise<{ total: numbe
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), 240_000);
   try {
-    const res = await fetch(url, { signal: ac.signal, headers: { 'user-agent': 'minisoc2', ...(process.env.NVD_API_KEY ? { apiKey: process.env.NVD_API_KEY } : {}) } });
+    const nvdKey = await integrationKey('nvd');
+    const res = await fetch(url, { signal: ac.signal, headers: { 'user-agent': 'minisoc2', ...(nvdKey ? { apiKey: nvdKey } : {}) } });
     if (!res.ok) throw new Error(`NVD HTTP ${res.status}`);
     const j = (await res.json()) as { totalResults: number; vulnerabilities: NvdItem[] };
     return { total: j.totalResults, items: j.vulnerabilities ?? [] };
