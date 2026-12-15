@@ -65,6 +65,15 @@ export function GlobalSearch({ compact }: { compact?: boolean }) {
     router.push(href);
   };
 
+  // Unified search: if the query looks like a full CVE id, lead with a "CVE照会" action that opens its
+  // per-host verdict page (works even for CVEs not yet known locally — where you can add it to 監視).
+  // Otherwise it is the ordinary fleet search (hosts / systems / packages / known CVEs).
+  const cve = q.trim().toUpperCase();
+  const exactCve = /^CVE-\d{4}-\d{3,}$/.test(cve);
+  const shown: Item[] = exactCve
+    ? [{ type: 'CVE照会', label: cve, sub: 'Enterで判定・監視登録', href: `/cve/${cve}` }, ...items.filter((it) => it.href !== `/cve/${cve}`)]
+    : items;
+
   return (
     <div className="relative w-full">
       <input
@@ -74,12 +83,12 @@ export function GlobalSearch({ compact }: { compact?: boolean }) {
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
+          if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, shown.length - 1)); }
           if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
-          if (e.key === 'Enter' && items[sel]) { e.preventDefault(); go(items[sel].href); }
+          if (e.key === 'Enter') { e.preventDefault(); if (shown[sel]) go(shown[sel].href); else if (exactCve) go(`/cve/${cve}`); }
           if (e.key === 'Escape') setOpen(false);
         }}
-        placeholder={compact ? 'CVE・ホスト・パッケージを検索' : 'CVE・ホスト・システム・パッケージを検索（/）'}
+        placeholder={compact ? 'CVE・ホスト・部品を検索' : 'CVE・ホスト・システム・部品を検索（/）'}
         className="input font-mono text-sm"
         autoCapitalize="none"
         autoCorrect="off"
@@ -88,14 +97,14 @@ export function GlobalSearch({ compact }: { compact?: boolean }) {
       />
       {open && q.trim().length >= 2 && (
         <div className="absolute left-0 right-0 z-30 mt-1 max-h-96 overflow-y-auto rounded-md border border-line bg-panel shadow-lg">
-          {items.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-muted">見つかりません。CVE は CVE-2026-12345 の形で入力すると外部の情報も照会できます。</p>
+          {shown.length === 0 ? (
+            <p className="px-3 py-2 text-sm text-muted">見つかりません。CVE は <span className="font-mono">CVE-2026-12345</span> の形で入力すると照会・監視登録できます。</p>
           ) : (
             <ul>
-              {items.map((raw, i) => { const it = masked ? maskItem(raw) : raw; return (
+              {shown.map((raw, i) => { const it = masked ? maskItem(raw) : raw; return (
                 <li key={it.type + it.href}>
                   <button type="button" onMouseDown={() => go(it.href)} className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${i === sel ? 'bg-bg' : ''}`}>
-                    <span className="w-16 shrink-0 text-[11px] text-muted">{it.type}</span>
+                    <span className={`w-16 shrink-0 text-[11px] ${it.type === 'CVE照会' ? 'font-semibold text-accent' : 'text-muted'}`}>{it.type === 'CVE照会' ? '🔎 CVE' : it.type}</span>
                     <span className="min-w-0 truncate font-mono">{it.label}</span>
                     {it.sub && <span className="ml-auto truncate pl-2 text-xs text-muted">{it.sub}</span>}
                   </button>
@@ -103,6 +112,10 @@ export function GlobalSearch({ compact }: { compact?: boolean }) {
               ); })}
             </ul>
           )}
+          <div className="flex items-center justify-between border-t border-line px-3 py-1.5 text-[11px] text-muted">
+            <span>CVE番号で照会／ホスト・部品も横断</span>
+            <button type="button" onMouseDown={() => go('/watch')} className="text-accent">監視リストを開く →</button>
+          </div>
         </div>
       )}
     </div>
