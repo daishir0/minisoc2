@@ -8,6 +8,7 @@ import { atLeast, cvss3Score, fromScore, normalizeLabel, sevRank, type Severity 
 import { getPolicy } from './settings';
 import { OS_SYSTEM } from './systems';
 import { compareDebian } from './version';
+import { versionInRange } from './wordfence';
 
 const OSV = 'https://api.osv.dev/v1';
 const nul = (x: string) => x.replace(/\u0000/g, '').replace(/\\u0000/g, ''); // Postgres text/jsonb reject NUL
@@ -135,7 +136,7 @@ interface Candidate {
   versions: Set<string>;
   fixed: Set<string>;
   severity: Severity;
-  source: 'osv' | 'os-advisory';
+  source: 'osv' | 'os-advisory' | 'wordfence' | 'wpscan';
   systems: Set<string>;
   cvss: number | null;
 }
@@ -256,6 +257,24 @@ async function candidates(hostId: string): Promise<Map<string, Candidate>> {
   // Distro-tracker confirmed OS vulns (Ubuntu/Debian) not in OSV — standing findings on __os__.
   const distro = await q<{ vuln_id: string; pkg: string; installed: string; fixed: string }>('SELECT vuln_id, pkg, installed, fixed FROM host_distro_cves WHERE host_id=$1', [hostId]);
   for (const r of distro) add({ vulnId: r.vuln_id, ecosystem: 'os', pkg: r.pkg, version: r.installed, fixed: r.fixed ? [r.fixed] : [], severity: 'high', source: 'os-advisory', systems: ['__os__'] });
+  // WordPress core/plugins/themes (app-fingerprint packages) matched against the wp_vulns feed (Wordfence +
+  // optional WPScan), keyed by slug + affected version range. OSV/GHSA do not cover WP plugins, so this is
+  // their only matcher.
+  const wp = await q<{ ecosystem: string; name: string; version: string; systems: string[] }>(
+    "SELECT ecosystem, name, version, systems FROM host_packages WHERE host_id=$1 AND ecosystem LIKE 'WordPress%'", [hostId]);
+  if (wp.length) {
+    const typeOf = (e: string) => (e === 'WordPress' ? 'core' : e === 'WordPress:plugin' ? 'plugin' : e === 'WordPress:theme' ? 'theme' : '');
+    for (const p of wp) {
+      const type = typeOf(p.ecosystem);
+      if (!type) continue;
+      const vulns = await q<{ id: string; cve: string; from_version: string; from_incl: boolean; to_version: string; to_incl: boolean; fixed: string; cvss: string | null; severity: Severity; source: string }>(
+        'SELECT id, cve, from_version, from_incl, to_version, to_incl, fixed, cvss, severity, source FROM wp_vulns WHERE software_type=$1 AND slug=$2', [type, p.name]);
+      for (const v of vulns) {
+        if (!versionInRange(p.version, v)) continue;
+        add({ vulnId: v.cve || v.id, ecosystem: p.ecosystem, pkg: p.name, version: p.version, fixed: v.fixed ? [v.fixed] : [], severity: v.severity, source: v.source === 'wpscan' ? 'wpscan' : 'wordfence', systems: p.systems ?? [], cvss: v.cvss == null ? null : Number(v.cvss) });
+      }
+    }
+  }
   const running = await runningKernelVersion(hostId);
   if (running) dropKernelCvesCoveredByRunningKernel(running, out);
   return out;

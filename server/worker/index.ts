@@ -8,6 +8,8 @@ import { pathSeverity } from '../src/lib/fileintegrity';
 import { statfs } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { syncKev } from '../src/lib/feeds';
+import { syncWordfence } from '../src/lib/wordfence';
+import { syncWpscanEnrich } from '../src/lib/wpscan';
 import { syncSigma } from '../src/lib/sigma';
 import { pollPull } from '../src/lib/pullssh';
 import { fetchExternal, lookupCve } from '../src/lib/cvelookup';
@@ -56,6 +58,19 @@ async function feeds() {
       await q("UPDATE hosts SET needs_match=true WHERE NOT disabled AND baseline_done"); // KEV flags may change
     } catch (e) {
       log(`kev sync failed: ${errMsg(e)}`);
+    }
+  }
+  // WordPress vulnerability feed (Wordfence free; optional WPScan enrichment). Daily, like KEV.
+  const wf = await q1<{ last_success: Date | null }>("SELECT last_success FROM feed_status WHERE name='wordfence'");
+  if (!wf?.last_success || Date.now() - wf.last_success.getTime() > 24 * 3600_000) {
+    try {
+      const n = await syncWordfence();
+      log(`wordfence synced: ${n} rows`);
+      const we = await syncWpscanEnrich();
+      if (we) log(`wpscan enriched: ${we} rows`);
+      await q("UPDATE hosts SET needs_match=true WHERE NOT disabled AND baseline_done AND EXISTS(SELECT 1 FROM host_packages p WHERE p.host_id=hosts.id AND p.ecosystem LIKE 'WordPress%')");
+    } catch (e) {
+      log(`wordfence sync failed: ${errMsg(e)}`);
     }
   }
   // Stale feeds silently produce false negatives (the Trivy DB lesson), so they are alerts — but the
