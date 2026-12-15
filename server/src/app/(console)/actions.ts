@@ -124,7 +124,8 @@ export async function testIntegrationAction(fd: FormData): Promise<void> {
   const keys: IntegrationKey[] = name === 'all' ? ['wordfence', 'wpscan', 'nvd', 'github'] : (['wordfence', 'wpscan', 'nvd', 'github'] as IntegrationKey[]).filter((k) => k === name);
   if (!keys.length) return;
   const checks = { ...(await getSetting<Record<string, KeyCheck>>('integration_checks', {})) };
-  for (const k of keys) checks[k] = await validateIntegration(k);
+  // Single-key test may carry a just-typed value (validate before saving); 'all' uses the effective keys.
+  for (const k of keys) checks[k] = await validateIntegration(k, name === 'all' ? undefined : String(fd.get(k) ?? ''));
   await setSetting('integration_checks', checks);
   revalidatePath('/settings');
 }

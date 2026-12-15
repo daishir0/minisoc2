@@ -22,10 +22,12 @@ const byStatus = (s: number): KeyCheck => {
   return { ok: false, status: 'error', detail: `応答 HTTP ${s}`, at };
 };
 
-export async function validateIntegration(name: IntegrationKey): Promise<KeyCheck> {
+// Validate a key. `rawKey` (optional) lets the settings screen test a just-typed value before saving;
+// without it the effective stored/env key is used.
+export async function validateIntegration(name: IntegrationKey, rawKey?: string): Promise<KeyCheck> {
   const at = new Date().toISOString();
-  const key = await integrationKey(name);
-  if (!key) return { ok: false, status: 'none', detail: 'キーが未設定です', at };
+  const key = (rawKey ?? '').trim() || await integrationKey(name);
+  if (!key) return { ok: false, status: 'none', detail: 'キーが未設定です（入力して検証、または保存してください）', at };
   try {
     if (name === 'wordfence') return byStatus(await head('https://www.wordfence.com/api/intelligence/v3/vulnerabilities/production', { Authorization: `Bearer ${key}` }));
     if (name === 'wpscan') return byStatus((await get('https://wpscan.com/api/v3/plugins/akismet', { Authorization: `Token token=${key}` })).status);

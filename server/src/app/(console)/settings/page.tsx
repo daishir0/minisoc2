@@ -165,7 +165,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {/* formAction overrides the form's save action for this one button, so the 検証 button lives
                         inside the same form without an illegal nested <form>. It posts name=<key>. */}
-                    <button formAction={testIntegrationAction} name="name" value={k} disabled={st === 'none'} className="btn-ghost text-xs disabled:opacity-50">キーを検証</button>
+                    <button formAction={testIntegrationAction} name="name" value={k} className="btn-ghost text-xs">キーを検証</button>
                     {checks[k] && (
                       <span className={`text-xs ${checks[k].ok ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
                         {checks[k].ok ? '✅' : '⛔'} {checks[k].detail}<span className="ml-1 text-muted">（{new Date(checks[k].at).toLocaleString('ja-JP')}）</span>
