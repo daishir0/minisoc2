@@ -5,10 +5,11 @@ import { Card, SEV_LABEL } from '@/components/ui';
 import { currentUser, getTotp, listUsers } from '@/lib/auth';
 import { otpauthURL } from '@/lib/totp';
 import Link from 'next/link';
-import { getMail, getPolicy, integrationStatus, INTEGRATION_ENV, type IntegrationKey, type SevLevel } from '@/lib/settings';
+import { getMail, getPolicy, getSetting, integrationStatus, INTEGRATION_ENV, type IntegrationKey, type SevLevel } from '@/lib/settings';
+import type { KeyCheck } from '@/lib/integrations';
 import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
-import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, saveIntegrations } from '../actions';
+import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, saveIntegrations, testIntegrationAction } from '../actions';
 import { listPasskeys } from '@/lib/webauthn';
 import { PasskeyManager } from '@/components/PasskeyManager';
 
@@ -74,6 +75,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const { totp: totpState, user: userMsg } = sp;
   const tab = TABS.some((t) => t.k === sp.tab) ? sp.tab! : 'notify';
   const intg = await integrationStatus();
+  const checks = await getSetting<Record<string, KeyCheck>>('integration_checks', {});
   const user = await currentUser();
   const users = await listUsers();
   const totp = user ? await getTotp(user.id) : { enabled: false, secret: '' };
@@ -160,10 +162,24 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   <p className="mb-2 text-xs text-muted">{KEY_INFO[k].hint}</p>
                   <input name={k} type="password" autoComplete="off" placeholder={st === 'none' ? KEY_INFO[k].placeholder : '変更する場合のみ入力（空欄で現状維持）'} className="input" />
                   {st === 'ui' && <label className="mt-1.5 flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" name={`${k}_clear`} /> このキーを削除（環境変数があればそちらに戻る）</label>}
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {/* formAction overrides the form's save action for this one button, so the 検証 button lives
+                        inside the same form without an illegal nested <form>. It posts name=<key>. */}
+                    <button formAction={testIntegrationAction} name="name" value={k} disabled={st === 'none'} className="btn-ghost text-xs disabled:opacity-50">キーを検証</button>
+                    {checks[k] && (
+                      <span className={`text-xs ${checks[k].ok ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                        {checks[k].ok ? '✅' : '⛔'} {checks[k].detail}<span className="ml-1 text-muted">（{new Date(checks[k].at).toLocaleString('ja-JP')}）</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
               );
             })}
-            <button className="btn">保存</button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="btn">保存</button>
+              <button formAction={testIntegrationAction} name="name" value="all" className="btn-ghost">すべて検証</button>
+              <span className="text-xs text-muted">※ 新しいキーは「保存」後に検証してください。</span>
+            </div>
           </ActionForm>
         </Card>
       )}

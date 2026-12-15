@@ -13,7 +13,8 @@ import { sendMail } from '@/lib/mail';
 import { randomToken, sha256hex } from '@/lib/secrets';
 import { VEX_JUSTIFICATIONS } from '@/lib/vex';
 import { parseTaskKey } from '@/lib/tasks';
-import { encryptPassword, getMail, getPolicy, setSetting, getIntegrations, type Integrations, type IntegrationKey, type MailSettings, type PolicySettings } from '@/lib/settings';
+import { encryptPassword, getMail, getPolicy, setSetting, getSetting, getIntegrations, type Integrations, type IntegrationKey, type MailSettings, type PolicySettings } from '@/lib/settings';
+import { validateIntegration, type KeyCheck } from '@/lib/integrations';
 import { parseAllowList } from '@/lib/ipallow';
 
 export type Result = { ok?: string; error?: string; token?: string; id?: string };
@@ -114,6 +115,18 @@ export async function saveIntegrations(_: Result, fd: FormData): Promise<Result>
   await opsEvent('APIキー（連携）設定を更新');
   revalidatePath('/settings');
   return { ok: '保存しました。' };
+}
+
+// Validate one key (or all) against its provider and persist the result so the settings screen can show it.
+export async function testIntegrationAction(fd: FormData): Promise<void> {
+  await requireUser();
+  const name = String(fd.get('name') ?? '');
+  const keys: IntegrationKey[] = name === 'all' ? ['wordfence', 'wpscan', 'nvd', 'github'] : (['wordfence', 'wpscan', 'nvd', 'github'] as IntegrationKey[]).filter((k) => k === name);
+  if (!keys.length) return;
+  const checks = { ...(await getSetting<Record<string, KeyCheck>>('integration_checks', {})) };
+  for (const k of keys) checks[k] = await validateIntegration(k);
+  await setSetting('integration_checks', checks);
+  revalidatePath('/settings');
 }
 
 // --- Pull-type (read-only SSH) hosts ---
