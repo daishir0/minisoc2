@@ -47,8 +47,11 @@ export async function validateIntegration(name: IntegrationKey, rawKey?: string)
     if (name === 'wpscan') return byStatus((await get('https://wpscan.com/api/v3/plugins/akismet', { Authorization: `Token token=${key}` })).status);
     if (name === 'nvd') {
       const r = await get('https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2021-44228', { apiKey: key });
-      // NVD serves even without a key; a valid key just lifts the rate limit. 200 ⇒ reachable & accepted.
-      return r.ok ? { ok: true, status: 'ok', detail: '有効（NVD 応答OK・レート制限緩和）', at } : byStatus(r.status);
+      // NVD serves even without a key; a valid key just lifts the rate limit. 200 ⇒ accepted. A bad key is
+      // rejected with 404/403.
+      if (r.ok) return { ok: true, status: 'ok', detail: '有効（NVD 応答OK・レート制限緩和）', at };
+      if (r.status === 404 || r.status === 403) return { ok: false, status: 'invalid', detail: `キーが無効か拒否されました（HTTP ${r.status}）`, at };
+      return byStatus(r.status);
     }
     if (name === 'github') {
       const r = await get('https://api.github.com/rate_limit', { Authorization: `Bearer ${key}` });
