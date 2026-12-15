@@ -8,6 +8,7 @@ import { dnfAdvisories, dnfFixed, linuxPackages, linuxPorts, linuxUsers, linuxWa
 import { fileIntegrity } from './integrity.js';
 import { collectProcesses, collectSys } from './process.js';
 import { collectDisk } from './disk.js';
+import { collectApps } from './apps.js';
 import { collectConnections } from './conns.js';
 import { collectCrypto, cryptoDue } from './crypto.js';
 import { DEFAULT_AIDE_PATHS } from '../config.js';
@@ -49,6 +50,7 @@ export async function collect(cfg: AgentConfig, agentVersion: string): Promise<R
     step('state', () => hostState(), { ports: [], users: [], fileHashes: {} }),
   ]);
   const deps = await step('deps', () => collectDeps(cfg.scanPaths, cfg.skipDirs, errors, cfg.pythonEnvs), { packages: [], projectDirs: [] });
+  const apps = await step('apps', () => collectApps(cfg.scanPaths, cfg.skipDirs, errors), { packages: [], roots: [] });
   const osFixed = await step('osFixed', () => dnfFixed(errors, cfg.useSudo), null);
   const services = await step('services', () => linuxServices(errors), []);
   const processes = await step('processes', () => collectProcesses(errors), []);
@@ -69,8 +71,8 @@ export async function collect(cfg: AgentConfig, agentVersion: string): Promise<R
     startedAt: new Date(started).toISOString(),
     durationMs: Date.now() - started,
     host: hostInfo(),
-    packages: [...osPkgs, ...deps.packages],
-    projectDirs: deps.projectDirs,
+    packages: [...osPkgs, ...deps.packages, ...apps.packages],
+    projectDirs: [...deps.projectDirs, ...apps.roots],
     scanPaths: cfg.scanPaths,
     pythonEnvs: expandEnvs(cfg.pythonEnvs ?? DEFAULT_PYTHON_ENVS),
     osAdvisories,

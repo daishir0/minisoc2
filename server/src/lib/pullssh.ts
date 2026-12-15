@@ -113,6 +113,21 @@ echo '@@LOCKS@@'
 ${findLocks} | while read -r f; do sz=$(_sz "$f"); [ "$sz" -gt ${FILE_MAX} ] && continue; printf '@@LOCK %s %s@@\\n' "$f" "$sz"; _b64 < "$f"; printf '\\n@@ENDLOCK@@\\n'; done
 echo '@@PROJDIRS@@'
 ${findProj}
+echo '@@APPS@@'
+for base in ${scan.join(' ')}; do
+  find "$base" -maxdepth 6 -path '*/wp-includes/version.php' -type f 2>/dev/null | head -n 20 | while read -r vf; do
+    root=$(dirname "$(dirname "$vf")")
+    ver=$(grep -m1 "wp_version =" "$vf" 2>/dev/null | sed "s/.*=[ ]*'\\([^']*\\)'.*/\\1/")
+    printf 'WPCORE\\t%s\\t%s\\n' "$root" "$ver"
+    for p in "$root"/wp-content/plugins/*/; do [ -d "$p" ] || continue; slug=$(basename "$p"); pv=$(grep -him1 '^[ *]*Version:' "$p"*.php 2>/dev/null | head -n1 | sed 's/.*[Vv]ersion:[ ]*//'); [ -n "$pv" ] && printf 'WPPLUG\\t%s\\t%s\\t%s\\n' "$root" "$slug" "$pv"; done
+    for th in "$root"/wp-content/themes/*/; do [ -d "$th" ] || continue; slug=$(basename "$th"); tv=$(grep -im1 '^Version:' "$th/style.css" 2>/dev/null | sed 's/[Vv]ersion:[ ]*//'); [ -n "$tv" ] && printf 'WPTHEME\\t%s\\t%s\\t%s\\n' "$root" "$slug" "$tv"; done
+  done
+  find "$base" -maxdepth 8 -path '*/src/Eccube/Common/Constant.php' -type f 2>/dev/null | head -n 10 | while read -r cf; do
+    root=$(echo "$cf" | sed 's#/src/Eccube/Common/Constant.php##')
+    ver=$(grep -m1 'const VERSION' "$cf" 2>/dev/null | sed "s/.*'\\([^']*\\)'.*/\\1/")
+    [ -n "$ver" ] && printf 'ECCUBE\\t%s\\t%s\\n' "$root" "$ver"
+  done
+done
 echo '@@LOGS@@'
 NOW=$(date +%s); TOT=0
 ${logBlocks}
@@ -324,6 +339,24 @@ export function parseDisk(text: string): DiskInfo[] {
   return out.sort((a, b) => b.totalKb - a.totalKb);
 }
 
+// Parse @@APPS@@ — application-core fingerprints (WordPress core/plugins/themes, EC-CUBE core) emitted as
+// TSV. Returns synthetic packages (same shape as lockfile packages) plus the app roots (so they register as
+// systems and the packages map to them). Mirrors agent/src/collect/apps.ts.
+export function parseApps(text: string): { packages: Pkg[]; roots: string[] } {
+  const packages: Pkg[] = [];
+  const roots = new Set<string>();
+  const clean = (v: string) => (v || '').trim().replace(/^v/, '').match(/[0-9][0-9A-Za-z.\-+_]*/)?.[0] ?? '';
+  for (const line of text.split('\n')) {
+    const t = line.split('\t');
+    const kind = t[0];
+    if (kind === 'WPCORE' && t[1]) { roots.add(t[1]); const v = clean(t[2] ?? ''); if (v) packages.push({ ecosystem: 'WordPress', name: 'wordpress', version: v, source: `${t[1]}/wp-includes/version.php` }); }
+    else if (kind === 'WPPLUG' && t[1] && t[2]) { roots.add(t[1]); const v = clean(t[3] ?? ''); if (v) packages.push({ ecosystem: 'WordPress:plugin', name: t[2].slice(0, 128), version: v, source: `${t[1]}/wp-content/plugins/${t[2]}` }); }
+    else if (kind === 'WPTHEME' && t[1] && t[2]) { roots.add(t[1]); const v = clean(t[3] ?? ''); if (v) packages.push({ ecosystem: 'WordPress:theme', name: t[2].slice(0, 128), version: v, source: `${t[1]}/wp-content/themes/${t[2]}` }); }
+    else if (kind === 'ECCUBE' && t[1]) { roots.add(t[1]); const v = clean(t[2] ?? ''); if (v) packages.push({ ecosystem: 'Packagist', name: 'ec-cube/ec-cube', version: v, source: `${t[1]}/composer.json` }); }
+  }
+  return { packages, roots: [...roots] };
+}
+
 export function parsePorts(text: string): { proto: 'tcp' | 'tcp6'; addr: string; port: number }[] {
   const out: { proto: 'tcp' | 'tcp6'; addr: string; port: number }[] = [];
   for (const line of text.split('\n')) {
@@ -377,6 +410,9 @@ export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ o
     else if (b.path.endsWith('package-lock.json')) pkgs.push(...parseNpmLock(text, b.path));
     else if (/requirements.*\.txt$/.test(b.path)) pkgs.push(...parseRequirements(text, b.path));
   }
+  // Application-core fingerprints (WordPress / EC-CUBE) → synthetic packages + their roots as systems.
+  const apps = parseApps(section(out, 'APPS'));
+  pkgs.push(...apps.packages);
 
   const fileHashes: Record<string, string> = {};
   for (const line of section(out, 'HASH').split('\n')) {
@@ -421,7 +457,7 @@ export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ o
       osId: osrel.ID ?? 'linux', kernel: uname, arch: uname.split(' ').pop() ?? '', uptimeSec: 0,
     },
     packages: pkgs,
-    projectDirs: section(out, 'PROJDIRS').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 500),
+    projectDirs: [...new Set([...section(out, 'PROJDIRS').split('\n').map((s) => s.trim()).filter(Boolean), ...apps.roots])].slice(0, 500),
     scanPaths: t.scan_paths.map(expand),
     pythonEnvs: [],
     osAdvisories: null, // no package-manager advisories available without root on shared hosting
