@@ -53,7 +53,7 @@ const KEY_INFO: Record<IntegrationKey, { title: string; hint: string; placeholde
   github: { title: 'GitHub（脆弱性照会の制限緩和・任意）', hint: '任意。CVE 横断照会で GitHub Advisory を引く際のレート制限を緩和します（未設定でも動作）。GitHub の Settings → Developer settings → Personal access tokens（権限不要・public 読み取りのみ）で発行。', placeholder: 'GitHub Personal Access Token' },
 };
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ totp?: string; user?: string; tab?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ totp?: string; user?: string; tab?: string; intg?: string }> }) {
   const mail = await getMail();
   const p = await getPolicy();
   // Cumulative open-finding counts per action line, so each dropdown option shows its real impact.
@@ -147,8 +147,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
       {tab === 'integrations' && (
         <Card title="連携・APIキー">
-          <p className="mb-4 text-sm text-muted">外部の脆弱性データベースと連携するためのキーです。<b>キーは暗号化して保存</b>し、画面には表示しません（設定済みか否かだけ表示）。環境変数（.env）で設定済みの場合はそれも使われ、ここで入力した値が優先されます。</p>
-          <ActionForm action={saveIntegrations} className="space-y-4">
+          <p className="mb-3 text-sm text-muted">外部の脆弱性データベースと連携するためのキーです。<b>キーは暗号化して保存</b>し、画面には表示しません（設定済みか否かだけ表示）。環境変数（.env）で設定済みの場合はそれも使われ、ここで入力した値が優先されます。</p>
+          {sp.intg === 'saved' && <p className="mb-3 text-sm text-green-600">保存しました。</p>}
+          {sp.intg === 'tested' && <p className="mb-3 text-sm text-green-600">検証しました（各キーの結果を下に表示）。</p>}
+          <form className="space-y-4">
             {(['wordfence', 'wpscan', 'nvd', 'github'] as IntegrationKey[]).map((k) => {
               const st = intg[k];
               const badge = st === 'ui' ? <span className="rounded bg-green-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（画面）</span>
@@ -176,11 +178,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               );
             })}
             <div className="flex flex-wrap items-center gap-2">
-              <button className="btn">保存</button>
+              <button formAction={saveIntegrations} className="btn">保存</button>
               <button formAction={testIntegrationAction} name="name" value="all" className="btn-ghost">すべて検証</button>
-              <span className="text-xs text-muted">※ 新しいキーは「保存」後に検証してください。</span>
+              <span className="text-xs text-muted">※ 入力してすぐ「キーを検証」で確認できます（保存は別途）。</span>
             </div>
-          </ActionForm>
+          </form>
         </Card>
       )}
 

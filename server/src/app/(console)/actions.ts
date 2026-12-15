@@ -103,7 +103,7 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
 
 // Third-party API keys: a non-empty value sets (encrypts) the key; an empty value keeps the current one
 // (so the masked form never wipes a saved key); the per-key 「削除」 checkbox removes it (→ falls back to env).
-export async function saveIntegrations(_: Result, fd: FormData): Promise<Result> {
+export async function saveIntegrations(fd: FormData): Promise<void> {
   await requireUser();
   const next: Integrations = { ...(await getIntegrations()) };
   for (const k of ['wordfence', 'wpscan', 'nvd', 'github'] as IntegrationKey[]) {
@@ -114,7 +114,7 @@ export async function saveIntegrations(_: Result, fd: FormData): Promise<Result>
   await setSetting('integrations', next);
   await opsEvent('APIキー（連携）設定を更新');
   revalidatePath('/settings');
-  return { ok: '保存しました。' };
+  redirect('/settings?tab=integrations&intg=saved');
 }
 
 // Validate one key (or all) against its provider and persist the result so the settings screen can show it.
@@ -128,6 +128,7 @@ export async function testIntegrationAction(fd: FormData): Promise<void> {
   for (const k of keys) checks[k] = await validateIntegration(k, name === 'all' ? undefined : String(fd.get(k) ?? ''));
   await setSetting('integration_checks', checks);
   revalidatePath('/settings');
+  redirect('/settings?tab=integrations&intg=tested');
 }
 
 // --- Pull-type (read-only SSH) hosts ---
