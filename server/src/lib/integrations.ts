@@ -1,6 +1,20 @@
 // Validate a configured API key against its provider (read-only, cheap) so the settings screen can show
 // whether each key actually works. Uses the effective key (UI-stored or env). Never returns the key.
-import { integrationKey, type IntegrationKey } from './settings';
+import { integrationKey, getIntegrations, setSetting, type Integrations, type IntegrationKey } from './settings';
+import { encrypt } from './secrets';
+
+const KEYS: IntegrationKey[] = ['wordfence', 'wpscan', 'nvd', 'github'];
+
+// Persist UI-entered keys (encrypted). `set` holds non-empty new values; `clear` removes keys (→ env fallback).
+export async function persistIntegrations(set: Partial<Record<IntegrationKey, string>>, clear: IntegrationKey[]): Promise<void> {
+  const next: Integrations = { ...(await getIntegrations()) };
+  for (const k of KEYS) {
+    if (clear.includes(k)) { delete next[k]; continue; }
+    const v = (set[k] ?? '').trim();
+    if (v) next[k] = encrypt(v);
+  }
+  await setSetting('integrations', next);
+}
 
 export interface KeyCheck { ok: boolean; status: 'ok' | 'invalid' | 'limited' | 'none' | 'error' | 'weak'; detail: string; at: string }
 

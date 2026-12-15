@@ -5,11 +5,12 @@ import { Card, SEV_LABEL } from '@/components/ui';
 import { currentUser, getTotp, listUsers } from '@/lib/auth';
 import { otpauthURL } from '@/lib/totp';
 import Link from 'next/link';
-import { getMail, getPolicy, getSetting, integrationStatus, INTEGRATION_ENV, type IntegrationKey, type SevLevel } from '@/lib/settings';
+import { getMail, getPolicy, getSetting, integrationStatus, INTEGRATION_ENV, type SevLevel } from '@/lib/settings';
 import type { KeyCheck } from '@/lib/integrations';
 import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
-import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, saveIntegrations, testIntegrationAction } from '../actions';
+import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction } from '../actions';
+import { IntegrationsPanel } from '@/components/IntegrationsPanel';
 import { listPasskeys } from '@/lib/webauthn';
 import { PasskeyManager } from '@/components/PasskeyManager';
 
@@ -45,14 +46,6 @@ function Field({ label, children, hint }: { label: string; children: React.React
 const TABS: { k: string; label: string }[] = [
   { k: 'notify', label: '通知・ルール' }, { k: 'integrations', label: '連携・APIキー' }, { k: 'account', label: 'アカウント・認証' },
 ];
-// Per-key help so a user knows what each key is for, whether it is required, and where to get it (free vs not).
-const KEY_INFO: Record<IntegrationKey, { title: string; hint: string; placeholder: string }> = {
-  wordfence: { title: 'Wordfence Intelligence（WordPress 判定）', hint: 'WordPress のコア／プラグイン／テーマの脆弱性判定に使います。無料（個人・商用可）ですが登録が必要：wordfence.com でアカウント作成 → Integrations で API キーを発行。未設定だと WordPress は「棚卸しのみ（脆弱性判定なし）」になります。', placeholder: 'Wordfence API キー' },
-  wpscan: { title: 'WPScan（WordPress 詳細強化・任意）', hint: '任意。設定すると WordPress プラグイン/テーマの判定を補強します（Wordfence に無い項目・詳細）。無料枠は 1日25回程度のため、導入 slug を間引いて照会します。wpscan.com でアカウント作成 → API Token を発行。未設定でも Wordfence だけで判定できます。', placeholder: 'WPScan API トークン' },
-  nvd: { title: 'NVD（CVSS スコア取得の高速化・任意）', hint: '任意。CVE の CVSS スコア取得（NVD）のレート制限を緩和し、取り込みを高速化します（未設定でも動作、ただし低速）。nvd.nist.gov の「Request an API Key」で無料発行。', placeholder: 'NVD API キー' },
-  github: { title: 'GitHub（脆弱性照会の制限緩和・任意）', hint: '任意。CVE 横断照会で GitHub Advisory を引く際のレート制限を緩和します（未設定でも動作）。GitHub の Settings → Developer settings → Personal access tokens（権限不要・public 読み取りのみ）で発行。', placeholder: 'GitHub Personal Access Token' },
-};
-
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ totp?: string; user?: string; tab?: string; intg?: string }> }) {
   const mail = await getMail();
   const p = await getPolicy();
@@ -148,41 +141,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       {tab === 'integrations' && (
         <Card title="連携・APIキー">
           <p className="mb-3 text-sm text-muted">外部の脆弱性データベースと連携するためのキーです。<b>キーは暗号化して保存</b>し、画面には表示しません（設定済みか否かだけ表示）。環境変数（.env）で設定済みの場合はそれも使われ、ここで入力した値が優先されます。</p>
-          {sp.intg === 'saved' && <p className="mb-3 text-sm text-green-600">保存しました。</p>}
-          {sp.intg === 'tested' && <p className="mb-3 text-sm text-green-600">検証しました（各キーの結果を下に表示）。</p>}
-          <form className="space-y-4">
-            {(['wordfence', 'wpscan', 'nvd', 'github'] as IntegrationKey[]).map((k) => {
-              const st = intg[k];
-              const badge = st === 'ui' ? <span className="rounded bg-green-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（画面）</span>
-                : st === 'env' ? <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（環境変数 {INTEGRATION_ENV[k]}）</span>
-                : <span className="rounded bg-bg px-1.5 py-0.5 text-[11px] text-muted">未設定</span>;
-              return (
-                <div key={k} className="rounded-md border border-line p-3">
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold">{KEY_INFO[k].title}</span>{badge}
-                  </div>
-                  <p className="mb-2 text-xs text-muted">{KEY_INFO[k].hint}</p>
-                  <input name={k} type="password" autoComplete="off" placeholder={st === 'none' ? KEY_INFO[k].placeholder : '変更する場合のみ入力（空欄で現状維持）'} className="input" />
-                  {st === 'ui' && <label className="mt-1.5 flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" name={`${k}_clear`} /> このキーを削除（環境変数があればそちらに戻る）</label>}
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {/* formAction overrides the form's save action for this one button, so the 検証 button lives
-                        inside the same form without an illegal nested <form>. It posts name=<key>. */}
-                    <button formAction={testIntegrationAction} name="name" value={k} className="btn-ghost text-xs">キーを検証</button>
-                    {checks[k] && (
-                      <span className={`text-xs ${checks[k].ok ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                        {checks[k].ok ? '✅' : '⛔'} {checks[k].detail}<span className="ml-1 text-muted">（{new Date(checks[k].at).toLocaleString('ja-JP')}）</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-            <div className="flex flex-wrap items-center gap-2">
-              <button formAction={saveIntegrations} className="btn">保存</button>
-              <button formAction={testIntegrationAction} name="name" value="all" className="btn-ghost">すべて検証</button>
-              <span className="text-xs text-muted">※ 入力してすぐ「キーを検証」で確認できます（保存は別途）。</span>
-            </div>
-          </form>
+          <IntegrationsPanel status={intg} envNames={INTEGRATION_ENV} initialChecks={checks} />
         </Card>
       )}
 
