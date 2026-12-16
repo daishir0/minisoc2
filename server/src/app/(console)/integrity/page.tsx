@@ -30,9 +30,10 @@ const AREA_ORDER = ['etc/ssh', 'etc/sudoers', 'cron', 'systemd', 'ssh-keys', 'bi
 const sh = (x?: string | null) => (x ? x.slice(0, 8) : '');
 const iso = (d: Date) => new Date(d).toISOString().slice(0, 10);
 function changeText(kind: string, oldSha?: string | null, newSha?: string | null): string {
-  if (kind === 'added') return `新規（${sh(newSha) || '—'}）`;
+  // Code/config/executables carry a SHA; data files are tracked by size+mtime only (no content hash).
+  if (kind === 'added') return newSha ? `新規（${sh(newSha)}）` : '新規';
   if (kind === 'removed') return '削除された';
-  return `内容が変化 ${sh(oldSha) || '—'} → ${sh(newSha) || '—'}`;
+  return (oldSha || newSha) ? `内容が変化 ${sh(oldSha) || '—'} → ${sh(newSha) || '—'}` : 'サイズ/更新時刻が変化';
 }
 
 export default async function IntegrityPage({ searchParams }: { searchParams: Promise<{ day?: string; host?: string; area?: string; range?: string; focus?: string }> }) {

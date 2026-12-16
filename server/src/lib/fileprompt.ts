@@ -24,7 +24,7 @@ export function fileIntegrityPrompt(
   const n = items.length;
   const list = items.flatMap((f, i) => [
     `${i + 1}. [${f.sev}/${KIND_JA[f.kind] ?? f.kind}/${f.category}] ${f.path}`,
-    `   ハッシュ: ${sh(f.oldSha)} → ${sh(f.newSha)}${f.day ? `｜記録日 ${f.day}` : ''}${f.maint ? `｜minisoc2の更新相関: ${f.maint}` : ''}`,
+    `   ${(f.oldSha || f.newSha) ? `内容ハッシュ: ${sh(f.oldSha) || '—'} → ${sh(f.newSha) || '—'}` : '検知根拠: サイズ/更新時刻の変化（このファイルは内容ハッシュ非取得＝データ扱い。中身の確認は sha256sum / diff で各自）'}${f.day ? `｜記録日 ${f.day}` : ''}${f.maint ? `｜minisoc2の更新相関: ${f.maint}` : ''}`,
   ]);
   return [
     `あなたはホスト「${host.host}」上で動作している Claude Code です。以下のファイル整合性（AIDE相当）の変化${n}件を、変更を一切加えずに（READ-ONLY）調査し、改ざんか正当な変更かを1件ずつ判定してください。`,
