@@ -5,8 +5,8 @@ const TONE: Record<string, string> = {
   WordPress: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
 };
 
-export function StackBadge({ stack, className = '' }: { stack?: string | null; className?: string }) {
+export function StackBadge({ stack, version, className = '' }: { stack?: string | null; version?: string | null; className?: string }) {
   if (!stack) return null;
   const tone = TONE[stack] ?? 'bg-bg text-muted';
-  return <span className={`rounded px-1.5 py-0.5 text-[11px] ${tone} ${className}`}>{stack}</span>;
+  return <span className={`rounded px-1.5 py-0.5 text-[11px] ${tone} ${className}`}>{stack}{version ? ` ${version}` : ''}</span>;
 }

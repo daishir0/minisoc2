@@ -472,13 +472,21 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
   }
   await q('UPDATE systems SET baselined=true WHERE host_id=$1 AND NOT baselined', [hostId]);
 
-  // Auto-label each system's framework/application (EC-CUBE, WordPress, Laravel, …) when unset, so the
-  // system lists, host unit cards and detail all show a stack badge. Never overrides a user-set value.
-  for (const s of await q<{ id: number; root: string }>("SELECT id, root FROM systems WHERE host_id=$1 AND stack='' AND root <> '__os__'", [hostId])) {
+  // Auto-label each system's framework/application (EC-CUBE, WordPress, Laravel, …) and record the app core
+  // version, so the system lists, host unit cards and detail show a badge like "EC-CUBE 4.3.1". The stack
+  // label is only auto-filled when unset (never overrides a user-set value); the version is refreshed every
+  // match so it tracks the installed core.
+  for (const s of await q<{ id: number; root: string; stack: string }>("SELECT id, root, stack FROM systems WHERE host_id=$1 AND root <> '__os__'", [hostId])) {
     const ecos = (await q<{ e: string }>('SELECT DISTINCT ecosystem e FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems)', [hostId, s.root])).map((r) => r.e);
     const mk = (await q<{ k: string }>("SELECT DISTINCT ecosystem || ':' || name AS k FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems) AND ecosystem || ':' || name = ANY($3::text[])", [hostId, s.root, STACK_KEYS])).map((r) => r.k);
-    const st = detectStack(mk, ecos);
-    if (st) await q("UPDATE systems SET stack=$2 WHERE id=$1 AND stack=''", [s.id, st]);
+    const st = s.stack || detectStack(mk, ecos);
+    if (!s.stack && st) await q("UPDATE systems SET stack=$2 WHERE id=$1 AND stack=''", [s.id, st]);
+    // Core version for the badge: EC-CUBE → ec-cube/ec-cube, WordPress → the wordpress core package.
+    const core = st === 'EC-CUBE' ? ['Packagist', 'ec-cube/ec-cube'] : st === 'WordPress' ? ['WordPress', 'wordpress'] : null;
+    if (core) {
+      const v = (await q1<{ v: string }>('SELECT version v FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems) AND ecosystem=$3 AND name=$4 ORDER BY version DESC LIMIT 1', [hostId, s.root, core[0], core[1]]))?.v ?? '';
+      await q('UPDATE systems SET stack_version=$2 WHERE id=$1 AND stack_version IS DISTINCT FROM $2', [s.id, v]);
+    }
   }
 
   const newSources = host.baseline_done ? [...new Set([...cands.values()].map((c) => c.source))].filter((x) => !knownSources.has(x)) : [];

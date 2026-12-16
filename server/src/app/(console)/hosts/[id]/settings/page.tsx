@@ -43,8 +43,8 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
     : null;
   const seenIps = pull ? [] : await q<{ ip: string; last_seen: Date; count: string }>(
     'SELECT host(ip) AS ip, last_seen, count FROM host_seen_ips WHERE host_id=$1 ORDER BY last_seen DESC LIMIT 5', [id]);
-  const projects = await q<{ id: number; root: string; name: string; origin: string; exposure: string; criticality: string; stack: string; ignored: boolean; pkgs: string; k: string; c: string; hi: string; total: string }>(
-    `SELECT s.id, s.root, s.name, s.origin, s.exposure, s.criticality, s.stack, s.ignored,
+  const projects = await q<{ id: number; root: string; name: string; origin: string; exposure: string; criticality: string; stack: string; stack_version: string; ignored: boolean; pkgs: string; k: string; c: string; hi: string; total: string }>(
+    `SELECT s.id, s.root, s.name, s.origin, s.exposure, s.criticality, s.stack, s.stack_version, s.ignored,
        (SELECT count(*) FROM host_packages p WHERE p.host_id=s.host_id AND s.root = ANY(p.systems)) AS pkgs,
        (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND f.kev) AS k,
        (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND NOT f.kev AND f.severity='critical') AS c,
@@ -140,7 +140,7 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
                   {p.exposure === 'public' && <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span>}
                   {p.exposure !== 'public' && p.exposure !== 'unknown' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{EXPOSURE[p.exposure]}</span>}
                   {p.criticality !== 'normal' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{CRITICALITY[p.criticality]}</span>}
-                  <StackBadge stack={p.stack} />
+                  <StackBadge stack={p.stack} version={p.stack_version} />
                   {p.ignored && <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span>}
                   <span className="hidden font-mono text-xs text-muted md:inline"><Masked kind="path">{p.root}</Masked></span>
                 </span>
@@ -162,7 +162,7 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
             {candidates.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-2 py-1.5">
                 <span className="font-medium"><Masked kind="system">{p.name}</Masked></span>
-                <StackBadge stack={p.stack} />
+                <StackBadge stack={p.stack} version={p.stack_version} />
                 <span className="font-mono text-xs text-muted"><Masked kind="path">{p.root}</Masked></span>
                 <span className="ml-auto text-xs text-muted">{p.pkgs} パッケージ</span>
                 <Link href={`/systems/${p.id}`} className="btn-ghost">詳細</Link>

@@ -22,7 +22,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
   const { saved } = await searchParams;
   const s = await q1<{
     id: number; host_id: string; host: string; root: string; name: string; ignored: boolean; origin: string; exposure: string; criticality: string;
-    url: string; owner: string; stack: string; note: string; first_seen: Date; last_seen: Date;
+    url: string; owner: string; stack: string; stack_version: string; note: string; first_seen: Date; last_seen: Date;
   }>('SELECT s.*, h.name AS host FROM systems s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1', [Number(id) || 0]);
   if (!s) notFound();
   const eco = await q<{ ecosystem: string; n: string }>(
@@ -115,7 +115,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
       <Breadcrumbs items={[CRUMB.home, CRUMB.assets, { label: s.host, href: `/hosts/${s.host_id}`, mask: 'host' }, { label: s.name, mask: 'system' }]} />
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold"><Masked kind="system">{s.name}</Masked></h1>
-        <StackBadge stack={s.stack || detected} className="px-2 py-0.5 text-xs" />
+        <StackBadge stack={s.stack || detected} version={s.stack_version} className="px-2 py-0.5 text-xs" />
         {s.ignored && <span className="rounded bg-slate-500 px-2 py-0.5 text-xs text-white">除外中</span>}
         <span className="text-sm text-muted"><Masked kind="host">{s.host}</Masked> · {s.root === '__os__' ? 'OSのパッケージマネージャ' : <span className="break-all font-mono"><Masked kind="path">{s.root}</Masked></span>}</span>
         <div className="ml-auto">

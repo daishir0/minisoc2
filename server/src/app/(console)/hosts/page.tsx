@@ -7,6 +7,7 @@ import { q } from '@/lib/db';
 import { FleetOps } from '@/components/FleetOps';
 import { TreeState } from '@/components/TreeState';
 import { ConfirmCollect } from '@/components/ConfirmCollect';
+import { StackBadge } from '@/components/StackBadge';
 import { AssetTabs } from '@/components/AssetTabs';
 
 export default async function HostsPage() {
@@ -23,8 +24,8 @@ export default async function HostsPage() {
      GROUP BY h.id ORDER BY h.name`,
   );
   // registered projects per host (shown inline when a host is expanded)
-  const projects = await q<{ id: number; host_id: string; name: string; root: string; exposure: string; criticality: string; ignored: boolean; stack: string; k: string; c: string; hi: string; total: string; pkgs: string }>(
-    `SELECT s.id, s.host_id, s.name, s.root, s.exposure, s.criticality, s.ignored, s.stack,
+  const projects = await q<{ id: number; host_id: string; name: string; root: string; exposure: string; criticality: string; ignored: boolean; stack: string; stack_version: string; k: string; c: string; hi: string; total: string; pkgs: string }>(
+    `SELECT s.id, s.host_id, s.name, s.root, s.exposure, s.criticality, s.ignored, s.stack, s.stack_version,
        count(f.id) FILTER (WHERE f.kev) AS k, count(f.id) FILTER (WHERE NOT f.kev AND f.severity='critical') AS c,
        count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total,
        (SELECT count(*) FROM host_packages p WHERE p.host_id=s.host_id AND s.root = ANY(p.systems)) AS pkgs
@@ -126,7 +127,7 @@ export default async function HostsPage() {
                             {p.exposure === 'public' && <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span>}
                             {p.exposure !== 'public' && p.exposure !== 'unknown' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{EXPOSURE[p.exposure]}</span>}
                             {p.criticality !== 'normal' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{CRITICALITY[p.criticality]}</span>}
-                            {p.stack && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{p.stack}</span>}
+                            <StackBadge stack={p.stack} version={p.stack_version} />
                             {p.ignored && <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span>}
                           </span>
                           <span className="ml-auto flex shrink-0 items-center gap-3 pl-5 text-xs sm:pl-0">

@@ -75,8 +75,8 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
   const fileChanges = await q<{ created_at: Date; important: boolean; title: string }>(
     "SELECT ts AS created_at, important, title FROM change_events WHERE host_id=$1 AND kind='host_state' AND title LIKE '%監視ファイル%' ORDER BY ts DESC LIMIT 6", [id]);
   // Projects on this host (for the remediation unit cards + the "candidates not yet registered" hint).
-  const projects = await q<{ id: number; root: string; name: string; origin: string; exposure: string; criticality: string; stack: string; ignored: boolean; k: string; c: string; hi: string; total: string }>(
-    `SELECT s.id, s.root, s.name, s.origin, s.exposure, s.criticality, s.stack, s.ignored,
+  const projects = await q<{ id: number; root: string; name: string; origin: string; exposure: string; criticality: string; stack: string; stack_version: string; ignored: boolean; k: string; c: string; hi: string; total: string }>(
+    `SELECT s.id, s.root, s.name, s.origin, s.exposure, s.criticality, s.stack, s.stack_version, s.ignored,
        (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND f.kev) AS k,
        (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND NOT f.kev AND f.severity='critical') AS c,
        (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND NOT f.kev AND f.severity='high') AS hi,
@@ -164,7 +164,7 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
           {registered.map((p) => (
             <UnitCard key={p.id} icon="🧪" title={<Masked kind="system">{p.name}</Masked>} sub={p.stack || 'プロジェクト環境'}
               kev={Number(p.k)} crit={Number(p.c)} high={Number(p.hi)} total={Number(p.total)} href={`/systems/${p.id}`} trend={seriesByRoot.get(p.root)}
-              badge={<span className="flex items-center gap-1"><StackBadge stack={p.stack} />{p.exposure === 'public' ? <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span> : p.ignored ? <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span> : null}</span>} />
+              badge={<span className="flex items-center gap-1"><StackBadge stack={p.stack} version={p.stack_version} />{p.exposure === 'public' ? <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span> : p.ignored ? <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span> : null}</span>} />
           ))}
         </div>
         {registered.length === 0 && candidates.length > 0 && (
