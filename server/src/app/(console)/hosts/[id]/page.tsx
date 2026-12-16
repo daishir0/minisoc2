@@ -5,6 +5,7 @@ import { Masked, MaskFree } from '@/components/Mask';
 import { Card, Sev, ago } from '@/components/ui';
 import { HostTypeCompare } from '@/components/HostTypeCompare';
 import { HostTabs } from '@/components/HostTabs';
+import { StackBadge } from '@/components/StackBadge';
 import { EXPOSURE } from '@/lib/systemmeta';
 import { q, q1 } from '@/lib/db';
 import type { HostState } from '@/lib/payload';
@@ -163,7 +164,7 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
           {registered.map((p) => (
             <UnitCard key={p.id} icon="🧪" title={<Masked kind="system">{p.name}</Masked>} sub={p.stack || 'プロジェクト環境'}
               kev={Number(p.k)} crit={Number(p.c)} high={Number(p.hi)} total={Number(p.total)} href={`/systems/${p.id}`} trend={seriesByRoot.get(p.root)}
-              badge={p.exposure === 'public' ? <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span> : p.ignored ? <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span> : undefined} />
+              badge={<span className="flex items-center gap-1"><StackBadge stack={p.stack} />{p.exposure === 'public' ? <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span> : p.ignored ? <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span> : null}</span>} />
           ))}
         </div>
         {registered.length === 0 && candidates.length > 0 && (

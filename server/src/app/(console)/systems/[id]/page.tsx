@@ -4,6 +4,7 @@ import { Masked } from '@/components/Mask';
 import { Card, Kev, Sev, ago, vulnLink } from '@/components/ui';
 import { q, q1 } from '@/lib/db';
 import { STACK_KEYS, detectStack } from '@/lib/systemmeta';
+import { StackBadge } from '@/components/StackBadge';
 import { addExclude, removeExclude, unregisterSystem, unsuppressVex } from '../../actions';
 import { VEX_LABEL } from '@/lib/vex';
 import { classifyLicense } from '@/lib/licenses';
@@ -79,8 +80,8 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
   const wideRow = await cnt("source='os-advisory' AND pkg ~ '^(kernel|glibc|openssl|systemd|zlib|sudo|openssh)'", []);
   const total = await q1<{ n: string }>("SELECT count(*) AS n FROM findings WHERE host_id=$1 AND status='open' AND $2 = ANY(systems)", [s.host_id, s.root]);
   // open findings of this project + the host address, for the Claude Code remediation prompt picker
-  const picks = await q<{ id: string; vuln_id: string; pkg: string; version: string; fixed: string; severity: string; kev: boolean; os_status: string | null; os_fixed: string | null; summary: string | null }>(
-    `SELECT f.id, f.vuln_id, f.pkg, ${sysVersion} AS version, f.fixed, f.severity, f.kev, st.status AS os_status, st.fixed AS os_fixed,
+  const picks = await q<{ id: string; vuln_id: string; pkg: string; version: string; fixed: string; severity: string; kev: boolean; eco: string; os_status: string | null; os_fixed: string | null; summary: string | null }>(
+    `SELECT f.id, f.vuln_id, f.pkg, f.ecosystem AS eco, ${sysVersion} AS version, f.fixed, f.severity, f.kev, st.status AS os_status, st.fixed AS os_fixed,
        left(cl.data->'nvd'->>'description', 280) AS summary
      FROM findings f LEFT JOIN host_os_status st ON st.host_id=f.host_id AND st.vuln_id=f.vuln_id AND st.pkg=f.pkg
        LEFT JOIN cve_lookups cl ON cl.cve=f.vuln_id
@@ -114,6 +115,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
       <Breadcrumbs items={[CRUMB.home, CRUMB.assets, { label: s.host, href: `/hosts/${s.host_id}`, mask: 'host' }, { label: s.name, mask: 'system' }]} />
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold"><Masked kind="system">{s.name}</Masked></h1>
+        <StackBadge stack={s.stack || detected} className="px-2 py-0.5 text-xs" />
         {s.ignored && <span className="rounded bg-slate-500 px-2 py-0.5 text-xs text-white">除外中</span>}
         <span className="text-sm text-muted"><Masked kind="host">{s.host}</Masked> · {s.root === '__os__' ? 'OSのパッケージマネージャ' : <span className="break-all font-mono"><Masked kind="path">{s.root}</Masked></span>}</span>
         <div className="ml-auto">
@@ -162,7 +164,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
       )}
 
       {picks.length > 0 && (() => {
-        const pf = picks.map((f) => ({ id: String(f.id), cve: f.vuln_id, pkg: f.pkg, version: f.version, fixed: f.fixed, severity: f.severity, kev: f.kev, osStatus: (f.os_status as 'pending' | 'released' | null) ?? undefined, osFixed: f.os_fixed ?? undefined, summary: f.summary ?? undefined }));
+        const pf = picks.map((f) => ({ id: String(f.id), cve: f.vuln_id, pkg: f.pkg, version: f.version, fixed: f.fixed, severity: f.severity, kev: f.kev, eco: f.eco, osStatus: (f.os_status as 'pending' | 'released' | null) ?? undefined, osFixed: f.os_fixed ?? undefined, summary: f.summary ?? undefined }));
         const isOs = s.root === '__os__';
         const oid = isOs ? (hinfo?.os_id ?? '') : undefined;
         // Kernel vs the rest differ in runbook (reboot vs service restart), risk and timing, so the OS

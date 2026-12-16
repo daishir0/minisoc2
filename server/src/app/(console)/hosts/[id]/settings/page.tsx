@@ -11,6 +11,7 @@ import { PullTestButton } from '@/components/PullTestButton';
 import { PendingButton } from '@/components/PendingButton';
 import { AgentConfigCard, type AgentConfig } from '@/components/AgentConfigCard';
 import { ConfirmCollect } from '@/components/ConfirmCollect';
+import { StackBadge } from '@/components/StackBadge';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
 import { CRITICALITY, EXPOSURE } from '@/lib/systemmeta';
 import { q, q1 } from '@/lib/db';
@@ -139,7 +140,7 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
                   {p.exposure === 'public' && <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span>}
                   {p.exposure !== 'public' && p.exposure !== 'unknown' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{EXPOSURE[p.exposure]}</span>}
                   {p.criticality !== 'normal' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{CRITICALITY[p.criticality]}</span>}
-                  {p.stack && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{p.stack}</span>}
+                  <StackBadge stack={p.stack} />
                   {p.ignored && <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span>}
                   <span className="hidden font-mono text-xs text-muted md:inline"><Masked kind="path">{p.root}</Masked></span>
                 </span>
@@ -161,6 +162,7 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
             {candidates.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-2 py-1.5">
                 <span className="font-medium"><Masked kind="system">{p.name}</Masked></span>
+                <StackBadge stack={p.stack} />
                 <span className="font-mono text-xs text-muted"><Masked kind="path">{p.root}</Masked></span>
                 <span className="ml-auto text-xs text-muted">{p.pkgs} パッケージ</span>
                 <Link href={`/systems/${p.id}`} className="btn-ghost">詳細</Link>

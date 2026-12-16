@@ -25,6 +25,7 @@ export interface PickFinding {
   fixed: string;
   severity: string;
   kev: boolean;
+  eco?: string; // ecosystem (npm/PyPI/Packagist/WordPress/WordPress:plugin/…) — drives stack-specific steps
   // OS findings only: vendor-tracker classification of a still-open item.
   //   'released' = fixed version shipped → upgrading resolves it (上げれば直る)
   //   'pending'  = vendor fix未リリース → nothing to apply yet (配布元待ち)
@@ -177,6 +178,28 @@ export function RemediationPicker({ host, address, path, system, systemId, osId,
   // (user-site ~/.local shadows the env; a vulnerable copy can sit unused in the env while a newer one in
   // ~/.local is what imports). Detect by path and add an explicit "verify the real artifact" section.
   const isPy = /(?:miniforge3|anaconda3|miniconda3|\/envs\/|site-packages|\/venv|\.local)/i.test(path);
+  // Application-specific remediation: WordPress (core/plugins/themes, updated via wp-cli / wp-admin, NOT
+  // composer) and EC-CUBE (Composer, but core upgrades follow the official migration procedure — never a
+  // blind `composer update`). Detected from the findings' ecosystems / package names.
+  const isWp = findings.some((f) => (f.eco ?? '').startsWith('WordPress'));
+  const isEccube = findings.some((f) => f.pkg.startsWith('ec-cube/'));
+  const wpSteps = [
+    ``,
+    `# WordPress 固有の直し方（このシステムは WordPress）`,
+    `WordPress のコア/プラグイン/テーマは **composer ではなく wp-cli か管理画面**で更新します（minisoc2 はバージョンヘッダを見ているので、更新すれば次の収集で解消が反映されます）。`,
+    `- コア：\`wp core update\`（または管理画面「更新」）。メジャー更新前にDB・ファイルのバックアップ。`,
+    `- プラグイン：\`wp plugin update <slug>\`。該当slugは上の一覧のパッケージ名。**放棄・未修正のプラグインは \`wp plugin deactivate <slug> && wp plugin delete <slug>\` で撤去**（代替へ移行）。`,
+    `- テーマ：\`wp theme update <slug>\`。使っていないテーマは削除。`,
+    `- 修正版が出ていない脆弱性は、プラグイン停止/削除・WAF(例 Wordfence)・該当機能の無効化で**暴露を下げる**ことも「対処」。その場合は (b) ではなく緩和策として報告。`,
+    `- 作業は原則ステージングで検証 → 本番反映。wp-cli が無ければ管理画面から同等操作。`,
+  ];
+  const eccubeSteps = [
+    ``,
+    `# EC-CUBE 固有の注意（このシステムは EC-CUBE）`,
+    `EC-CUBE コア（\`ec-cube/ec-cube\`）は **\`composer update\` での素の更新は避ける**。コアは公式のアップグレード手順（マイグレーション・テンプレート差分・プラグイン互換）に従うこと。依存ライブラリ（symfony/twig/tcpdf 等）やEC-CUBEプラグインは composer で個別に修正版へ。`,
+    `- コア：公式のアップグレードガイド/パッチに従い、必ずステージングで検証（DB migration と \`var/cache\` 再生成を含む）。`,
+    `- 依存・プラグイン：\`composer update <pkg>\` で composer.lock を更新（実環境とlockの両方を一致させる）。`,
+  ];
   const pyTrap = [
     ``,
     `# Python 実行環境の罠（この対象は Python 環境です・必読）`,
@@ -201,6 +224,8 @@ export function RemediationPicker({ host, address, path, system, systemId, osId,
     `  (c) 要確認（判断材料が足りない点を具体的に）`,
     `**対処が無意味なとき（(b)）は、無理にアップグレードせず、その旨をはっきり報告**してください（lockfileだけの書き換え等、実害ゼロの"作業のための作業"はしない）。`,
     ...(isPy ? pyTrap : []),
+    ...(isWp ? wpSteps : []),
+    ...(isEccube ? eccubeSteps : []),
     ``,
     `# (a) 修正する場合のお願い`,
     `1. バージョンは上記「→」の版**以上**にする。ダウングレード（別メジャー系列の修正版へ落とす）はしない。可能なら同一メジャー系列の最新安定版まで上げる。`,

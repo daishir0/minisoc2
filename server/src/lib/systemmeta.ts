@@ -2,8 +2,9 @@
 export const EXPOSURE: Record<string, string> = { public: '外部公開', internal: '社内・内部', dev: '開発・検証', unknown: '未設定' };
 export const CRITICALITY: Record<string, string> = { high: '重要度 高', normal: '重要度 中', low: '重要度 低' };
 
-// Package names that identify a framework, checked in order.
+// Package names that identify a framework/application, checked in order.
 const STACK_MARKERS: [string, string][] = [
+  ['Packagist:ec-cube/ec-cube', 'EC-CUBE'],
   ['npm:next', 'Next.js'], ['npm:expo', 'Expo'], ['npm:react-native', 'React Native'], ['npm:react', 'React'], ['npm:vue', 'Vue'],
   ['npm:express', 'Express'], ['PyPI:fastapi', 'FastAPI'], ['PyPI:flask', 'Flask'], ['PyPI:django', 'Django'], ['PyPI:streamlit', 'Streamlit'],
   ['Packagist:laravel/framework', 'Laravel'], ['Packagist:symfony/symfony', 'Symfony'],
@@ -11,6 +12,9 @@ const STACK_MARKERS: [string, string][] = [
 export const STACK_KEYS = STACK_MARKERS.map(([k]) => k);
 
 export function detectStack(markers: string[], ecosystems: string[]): string {
+  // Specific application identity wins over the generic language (WordPress is detected by its own
+  // ecosystem, not a package-name marker, since core/plugins/themes come in as ecosystem "WordPress*").
+  if (ecosystems.some((e) => e === 'WordPress' || e.startsWith('WordPress:'))) return 'WordPress';
   const have = new Set(markers);
   const found = STACK_MARKERS.filter(([k]) => have.has(k)).map(([, v]) => v);
   // React is implied by Next.js / Expo / React Native

@@ -7,6 +7,7 @@ import { q, q1 } from './db';
 import { atLeast, cvss3Score, fromScore, normalizeLabel, sevRank, type Severity } from './severity';
 import { getPolicy } from './settings';
 import { OS_SYSTEM } from './systems';
+import { detectStack, STACK_KEYS } from './systemmeta';
 import { compareDebian } from './version';
 import { versionInRange } from './wordfence';
 
@@ -470,6 +471,15 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
     }
   }
   await q('UPDATE systems SET baselined=true WHERE host_id=$1 AND NOT baselined', [hostId]);
+
+  // Auto-label each system's framework/application (EC-CUBE, WordPress, Laravel, …) when unset, so the
+  // system lists, host unit cards and detail all show a stack badge. Never overrides a user-set value.
+  for (const s of await q<{ id: number; root: string }>("SELECT id, root FROM systems WHERE host_id=$1 AND stack='' AND root <> '__os__'", [hostId])) {
+    const ecos = (await q<{ e: string }>('SELECT DISTINCT ecosystem e FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems)', [hostId, s.root])).map((r) => r.e);
+    const mk = (await q<{ k: string }>("SELECT DISTINCT ecosystem || ':' || name AS k FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems) AND ecosystem || ':' || name = ANY($3::text[])", [hostId, s.root, STACK_KEYS])).map((r) => r.k);
+    const st = detectStack(mk, ecos);
+    if (st) await q("UPDATE systems SET stack=$2 WHERE id=$1 AND stack=''", [s.id, st]);
+  }
 
   const newSources = host.baseline_done ? [...new Set([...cands.values()].map((c) => c.source))].filter((x) => !knownSources.has(x)) : [];
   for (const src of newSources) {
