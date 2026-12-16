@@ -1,0 +1,237 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Masked, MaskFree } from '@/components/Mask';
+import { Card, ago } from '@/components/ui';
+import { HostTabs } from '@/components/HostTabs';
+import { HostTypeCompare } from '@/components/HostTypeCompare';
+import { InlineEdit } from '@/components/InlineEdit';
+import { PullTestButton } from '@/components/PullTestButton';
+import { PendingButton } from '@/components/PendingButton';
+import { AgentConfigCard, type AgentConfig } from '@/components/AgentConfigCard';
+import { ConfirmCollect } from '@/components/ConfirmCollect';
+import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
+import { CRITICALITY, EXPOSURE } from '@/lib/systemmeta';
+import { q, q1 } from '@/lib/db';
+import { ipAllowed } from '@/lib/ipallow';
+import { agentDistDir } from '@/lib/agentdist';
+import { hostAction, pollPullNow, registerSystem, savePullAide, unregisterSystem } from '../../../actions';
+
+// Host operations: everything that changes the host's configuration or state (rename / enable-disable / delete,
+// allowed source IPs, project registration, agent config push + collect-now, pull SSH + monitored dirs, and the
+// ops audit log). Kept off the overview so destructive actions aren't mixed with monitoring.
+export const dynamic = 'force-dynamic';
+
+export default async function HostSettings({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
+  const h = await q1<{
+    id: string; name: string; disabled: boolean; file_baseline_at: Date | null; kind: string; allowed_ips: string[]; last_ip: string | null;
+    agent_version: string; agent_config: AgentConfig | null; agent_meta: { invoke?: string; root?: boolean; home?: string; intervalHours?: number } | null;
+    last_seen_at: Date | null; last_checkin_at: Date | null; ws_seen_at: Date | null;
+  }>('SELECT id, name, disabled, file_baseline_at, kind, allowed_ips, last_ip, agent_version, agent_config, agent_meta, last_seen_at, last_checkin_at, ws_seen_at FROM hosts WHERE id=$1', [id]);
+  if (!h) notFound();
+  const pull = h.kind === 'pull';
+  const wsOnline = !!h.ws_seen_at && Date.now() - new Date(h.ws_seen_at).getTime() < 75_000;
+  let agentLatest = '';
+  try { agentLatest = (JSON.parse(readFileSync(join(agentDistDir(), 'manifest.json'), 'utf8')) as { latest?: string }).latest ?? ''; } catch { /* no manifest */ }
+  const pullCfg = pull
+    ? await q1<{ ssh_host: string; ssh_port: number; ssh_user: string; auth: string; every_hours: number; last_poll_at: Date | null; last_error: string | null; aide_paths: string[]; aide_excludes: string[] }>(
+      'SELECT ssh_host, ssh_port, ssh_user, auth, every_hours, last_poll_at, last_error, aide_paths, aide_excludes FROM pull_targets WHERE host_id=$1', [id])
+    : null;
+  const seenIps = pull ? [] : await q<{ ip: string; last_seen: Date; count: string }>(
+    'SELECT host(ip) AS ip, last_seen, count FROM host_seen_ips WHERE host_id=$1 ORDER BY last_seen DESC LIMIT 5', [id]);
+  const projects = await q<{ id: number; root: string; name: string; origin: string; exposure: string; criticality: string; stack: string; ignored: boolean; pkgs: string; k: string; c: string; hi: string; total: string }>(
+    `SELECT s.id, s.root, s.name, s.origin, s.exposure, s.criticality, s.stack, s.ignored,
+       (SELECT count(*) FROM host_packages p WHERE p.host_id=s.host_id AND s.root = ANY(p.systems)) AS pkgs,
+       (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND f.kev) AS k,
+       (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND NOT f.kev AND f.severity='critical') AS c,
+       (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND NOT f.kev AND f.severity='high') AS hi,
+       (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems)) AS total
+     FROM systems s WHERE s.host_id=$1 AND s.root <> '__os__' ORDER BY (s.origin='manual') DESC, s.name`, [id]);
+  const registered = projects.filter((p) => p.origin === 'manual');
+  const candidates = projects.filter((p) => p.origin !== 'manual');
+  const ops = await q<{ ts: Date; title: string }>("SELECT ts, title FROM change_events WHERE host_id=$1 AND kind='ops' ORDER BY ts DESC LIMIT 20", [id]);
+
+  return (
+    <>
+      <Breadcrumbs items={[CRUMB.home, CRUMB.assets, CRUMB.hosts, { label: h.name, href: `/hosts/${id}`, mask: 'host' }, { label: '設定' }]} />
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-xl font-semibold"><Masked kind="host">{h.name}</Masked> の設定</h1>
+        {pull && <span className="rounded bg-indigo-600 px-2 py-0.5 text-xs text-white">プル型（SSH）</span>}
+        {h.disabled && <span className="rounded bg-slate-500 px-2 py-0.5 text-xs text-white">無効</span>}
+      </div>
+      <HostTabs id={id} />
+      <p className="text-xs text-muted">このホストの構成・運用操作です。削除や無効化などの危険な操作もここに集約しています。監視の状況は「概要」「収集データ」で確認できます。</p>
+
+      <Card title="管理">
+        <div className="flex items-center gap-2 text-sm"><span className="text-muted">ホスト名：</span><InlineEdit action={hostAction} hidden={{ id: h.id, op: 'rename' }} field="name" value={h.name} editLabel="名前を変更" saveLabel="変更" inputClass="input h-8 w-56 text-sm" /></div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <form action={hostAction}><input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value="rematch" /><PendingButton className="btn-ghost" pendingText="再照合中…" >今すぐ再照合</PendingButton></form>
+          <form action={hostAction}><input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value={h.disabled ? 'enable' : 'disable'} /><button className="btn-ghost">{h.disabled ? '有効にする' : (pull ? '無効にする（収集を停止）' : '無効にする（報告を拒否）')}</button></form>
+        </div>
+        <p className="mt-1 text-xs text-muted">「今すぐ再照合」＝取得済みのインベントリを使って脆弱性を今すぐ再判定します（新しく公表されたCVEや設定変更の反映に使います。ホストへは接続しません）。「無効にする」＝{pull ? 'このホストの定期収集を止めます' : 'このホストからのAPI報告を拒否します'}。</p>
+        {!pull && (
+          <>
+            <div className="mt-3">
+              <span className="block text-xs font-semibold text-muted">接続元IP</span>
+              {seenIps.length === 0 ? (
+                <p className="mt-0.5 text-xs text-muted">まだ接続元IPを観測していません（エージェントの初回報告後に表示されます）。</p>
+              ) : (
+                <>
+                  <p className="mt-0.5 text-xs text-muted">直近の接続元：<span className="font-mono"><Masked kind="addr">{h.last_ip ?? seenIps[0].ip}</Masked></span>（{ago(seenIps[0].last_seen)}）</p>
+                  {h.allowed_ips.length > 0 && !ipAllowed(h.last_ip ?? seenIps[0].ip, h.allowed_ips) && (
+                    <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-100">⚠ いま許可中のIPと実際の接続元が一致していません。収集が止まる前に、下のボタンで現在の接続元を許可してください。</p>
+                  )}
+                  <ul className="mt-1.5 space-y-1">
+                    {seenIps.map((s) => { const allowed = ipAllowed(s.ip, h.allowed_ips);
+                      return (
+                        <li key={s.ip} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                          <span className="font-mono"><Masked kind="addr">{s.ip}</Masked></span>
+                          <span className="text-muted">{ago(s.last_seen)} · {Number(s.count).toLocaleString()}回</span>
+                          {allowed ? <span className="text-green-600">許可済み✓</span> : (
+                            <form action={hostAction}>
+                              <input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value="allowip" /><input type="hidden" name="ip" value={s.ip} />
+                              <PendingButton className="btn-ghost px-2 py-0.5 text-xs" pendingText="設定中…">このIPに限定</PendingButton>
+                            </form>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="mt-1 text-[11px] text-muted">「このIPに限定」＝このアドレスからのAPI報告だけを受け付けます（現在の接続元を選べば自分を締め出しません）。</p>
+                </>
+              )}
+            </div>
+            <form action={hostAction} className="mt-3 space-y-1">
+              <input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value="allowips" />
+              <span className="block text-xs text-muted">許可する接続元IP（手入力）。<b>エージェントを配置したホストのIP</b>を入れると、そのIPからのAPI報告だけを受け付けます。空欄=制限なし。設定すると全体の既定より優先。CIDR可（例 203.0.113.0/24）、改行区切り。</span>
+              <textarea className="input font-mono text-xs" name="allowedIps" rows={2} defaultValue={(h.allowed_ips ?? []).join('\n')} placeholder="203.0.113.0/24" />
+              <PendingButton className="btn-ghost" pendingText="保存中…">許可IPを保存</PendingButton>
+            </form>
+          </>
+        )}
+        <form action={hostAction} className="mt-4 flex gap-2 border-t border-line pt-3">
+          <input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value="delete" />
+          <input className="input" name="confirm" placeholder='確認のため delete と入力' /><button className="btn-ghost text-red-600">ホストを削除</button>
+        </form>
+      </Card>
+
+      <Card title={`プロジェクト（登録済み ${registered.length}／未登録の候補 ${candidates.length}）`}
+        right={pull ? (
+          <form action={pollPullNow}><input type="hidden" name="id" value={h.id} />
+            <PendingButton className="btn-ghost text-xs" pendingText="収集中…（十数秒）">🔄 サーバーを再スキャンして候補を更新</PendingButton>
+          </form>
+        ) : undefined}>
+        <p className="mb-3 text-sm text-muted">
+          評価（SBOM・脆弱性・改ざん検知）は<b>登録済みプロジェクトだけ</b>に対して行います。未登録の候補は{pull ? 'SSH収集' : 'エージェントのスキャン'}から自動検出したものです。内容を確認して登録してください。
+          {pull && <><br />サーバー側でフォルダをアーカイブ・追加した後は、右上の「再スキャン」で候補を最新化できます（接続と収集に十数秒かかります）。</>}
+          <Link href={`/systems/new?host=${h.id}`} className="ml-1 text-accent">手動でプロジェクトを追加</Link>
+        </p>
+        <h3 className="mb-1 text-xs font-semibold text-muted">登録済み</h3>
+        {registered.length ? (
+          <ul className="mb-4 divide-y divide-border text-sm">
+            {registered.map((p) => (
+              <li key={p.id} className="flex flex-col gap-1 py-1.5 sm:flex-row sm:items-center sm:gap-2">
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <Link href={`/systems/${p.id}`} className="font-medium text-accent"><Masked kind="system">{p.name}</Masked></Link>
+                  {p.exposure === 'public' && <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span>}
+                  {p.exposure !== 'public' && p.exposure !== 'unknown' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{EXPOSURE[p.exposure]}</span>}
+                  {p.criticality !== 'normal' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{CRITICALITY[p.criticality]}</span>}
+                  {p.stack && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{p.stack}</span>}
+                  {p.ignored && <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span>}
+                  <span className="hidden font-mono text-xs text-muted md:inline"><Masked kind="path">{p.root}</Masked></span>
+                </span>
+                <span className="ml-auto flex shrink-0 items-center gap-3 text-xs">
+                  <span className="text-muted">pkg {p.pkgs}</span>
+                  <span className={Number(p.k) ? 'font-semibold text-red-600' : 'text-muted'}>KEV {p.k}</span>
+                  <span className={Number(p.c) ? 'text-orange-600' : 'text-muted'}>緊急 {p.c}</span>
+                  <span className={Number(p.hi) ? 'text-yellow-600' : 'text-muted'}>高 {p.hi}</span>
+                  <Link href={`/systems/${p.id}`} className="btn-ghost">編集</Link>
+                  <form action={unregisterSystem}><input type="hidden" name="id" value={p.id} /><PendingButton className="btn-ghost text-red-600" pendingText="解除中…">はずす</PendingButton></form>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mb-4 text-sm text-muted">まだ登録済みプロジェクトはありません。</p>}
+        <h3 className="mb-1 text-xs font-semibold text-muted">未登録の候補</h3>
+        {candidates.length ? (
+          <ul className="divide-y divide-border text-sm">
+            {candidates.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-2 py-1.5">
+                <span className="font-medium"><Masked kind="system">{p.name}</Masked></span>
+                <span className="font-mono text-xs text-muted"><Masked kind="path">{p.root}</Masked></span>
+                <span className="ml-auto text-xs text-muted">{p.pkgs} パッケージ</span>
+                <Link href={`/systems/${p.id}`} className="btn-ghost">詳細</Link>
+                <form action={registerSystem}><input type="hidden" name="id" value={p.id} /><PendingButton className="btn" pendingText="登録中…">登録</PendingButton></form>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-sm text-muted">候補はありません。</p>}
+      </Card>
+
+      {!pull && (
+        <Card title="今すぐ収集を要求（対処の確認）">
+          <p className="mb-2 text-sm text-muted">
+            定期収集を待たずに収集させます。<b>制御チャネル接続中なら数秒で反映</b>、未接続なら数分おきの軽量チェックインで受け取り1回だけフル収集します。対処後にこれを押すと、新しい報告が届き次第この画面が自動更新されます。
+          </p>
+          <ConfirmCollect hostId={h.id} online={wsOnline} lastSeenAt={h.last_seen_at ? new Date(h.last_seen_at).toISOString() : null} />
+          <p className="mt-2 text-xs text-muted">
+            最終チェックイン {h.last_checkin_at ? ago(h.last_checkin_at) : '未（エージェント 0.1.5 以降で対応）'}
+          </p>
+        </Card>
+      )}
+      {!pull && h.agent_config && (
+        <Card title="エージェント設定・操作">
+          <p className="mb-3 text-sm text-muted">サーバーから配布できるのは<b>収集を減らす方向の設定だけ</b>（除外の追加・無効化）です。スキャン対象やログ対象など<b>内容を読む設定はホスト上（SSH）でのみ</b>変更できます。</p>
+          <AgentConfigCard cfg={h.agent_config} invoke={h.agent_meta?.invoke ?? ''} root={!!h.agent_meta?.root} version={h.agent_version} latest={agentLatest} intervalHours={h.agent_meta?.intervalHours} hostId={h.id} online={wsOnline} />
+        </Card>
+      )}
+      {pull && pullCfg && (
+        <Card title="SSH接続の状態（プル型）">
+          <p className="mb-2 text-xs text-muted">
+            このホストはエージェントを置けないため、サーバーから<b>読み取り専用SSH</b>で定期的に収集しています。ここは<b>接続先と最終結果</b>の確認用です（収集の手動実行は上の「プロジェクト」欄の「🔄 再スキャン」から）。
+          </p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            <dt className="text-muted">接続先</dt><dd className="font-mono"><Masked kind="generic">{pullCfg.ssh_user}</Masked>@<Masked kind="addr">{pullCfg.ssh_host}</Masked>:{pullCfg.ssh_port}（{pullCfg.auth === 'key' ? '鍵' : 'パスワード'}）</dd>
+            <dt className="text-muted">収集間隔</dt><dd>{pullCfg.every_hours} 時間ごと</dd>
+            <dt className="text-muted">最終収集</dt><dd>{ago(pullCfg.last_poll_at)}</dd>
+            <dt className="text-muted">状態</dt><dd>{pullCfg.last_error ? <span className="text-red-600">エラー</span> : <span className="text-green-600">正常</span>}</dd>
+            {pullCfg.last_error && <><dt className="text-red-600">詳細</dt><dd className="break-all text-red-600">{pullCfg.last_error}</dd></>}
+          </dl>
+          <p className="mt-2 text-xs text-muted">接続やコマンドのどこで止まるか・エラー内容をライブで確認できます（読み取り専用の収集を1回実行）。</p>
+          <PullTestButton hostId={h.id} />
+        </Card>
+      )}
+      {pull && pullCfg && (
+        <Card title="ファイル改ざん検知の監視対象（AIDE相当）">
+          <p className="text-xs text-muted">検知の結果は「概要」「収集データ」で確認できます。ここでは<b>監視対象のディレクトリ</b>を設定します。</p>
+          <form action={savePullAide} className="mt-3 space-y-2">
+            <input type="hidden" name="id" value={h.id} />
+            <h3 className="text-xs font-semibold text-muted">監視ディレクトリ（複数可・改行区切り）</h3>
+            <p className="text-xs text-muted">この配下のファイルを読み取り専用でハッシュし、改ざんを検知します。何本でも登録できます。例：<code>~/www/example.com</code>、<code>~/bin</code>。空欄なら SSH鍵・crontab のみ。</p>
+            <textarea name="aidePaths" rows={3} className="input font-mono text-xs" defaultValue={(pullCfg.aide_paths ?? []).join('\n')} placeholder={'~/www/example.com\n~/bin'} />
+            <h3 className="text-xs font-semibold text-muted">除外するサブディレクトリ・ファイル（複数可・改行区切り）</h3>
+            <p className="text-xs text-muted">上の監視対象から外すパス。ディレクトリ（配下ごと）・単一ファイルのどちらも可。<b>glob 可</b>（<code>*</code>＝1階層、<code>**</code>＝全階層、<code>?</code>＝1文字）。例：<code>~/www/example.com/cache</code>、<code>**/wp-content/uploads</code>、<code>**/*.log</code>（node_modules・.git・vendor は自動除外）。</p>
+            <textarea name="aideExcludes" rows={2} className="input font-mono text-xs" defaultValue={(pullCfg.aide_excludes ?? []).join('\n')} placeholder={'**/cache\n~/www/example.com/wp-content/uploads'} />
+            <PendingButton className="btn-ghost" pendingText="保存中…">保存（次回の収集から反映）</PendingButton>
+          </form>
+        </Card>
+      )}
+
+      <Card title={`操作ログ（配布・更新・収集の監査）${ops.length ? `（最近 ${ops.length}）` : ''}`}>
+        {ops.length === 0 ? <p className="text-sm text-muted">まだ操作はありません。設定配布・更新・収集要求を行うと、実施者（メール）と日時がここに残ります。</p> : (
+          <ul className="divide-y divide-line text-sm">
+            {ops.map((o, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
+                <span className="whitespace-nowrap font-mono text-xs text-muted">{new Date(o.ts).toLocaleString('ja-JP')}</span>
+                <span><MaskFree>{o.title}</MaskFree></span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </>
+  );
+}

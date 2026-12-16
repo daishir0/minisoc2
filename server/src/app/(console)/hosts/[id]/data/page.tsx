@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
+import { HostTabs } from '@/components/HostTabs';
 import { Card, ago } from '@/components/ui';
 import { Masked } from '@/components/Mask';
 import { q1 } from '@/lib/db';
@@ -30,8 +31,8 @@ export default async function HostDataHub({ params }: { params: Promise<{ id: st
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold"><Masked kind="host">{h.name}</Masked> の収集データ</h1>
         {isPull && <span className="rounded bg-indigo-600 px-2 py-0.5 text-xs text-white">プル型（SSH）</span>}
-        <Link href={`/hosts/${id}`} className="btn-ghost ml-auto text-xs">← ホスト概要</Link>
       </div>
+      <HostTabs id={id} />
       <Card title="このホストが出しているデータ">
         <p className="mb-3 text-xs text-muted">各エージェント／プル収集がこのホストについて集めたデータの一覧です。「開く」で中身を確認できます（専用画面があるものはそのホストに絞って開きます）。「最終収集」は行ごとの時刻が無いデータでは直近の収集時刻です。</p>
         <div className="overflow-x-auto">
