@@ -38,7 +38,7 @@ export function FileHeatmap({ host, range, areas, days, cells, maintDays, sel }:
               const dayOn = sel?.day === d && !sel?.area;
               return (
                 <th key={d} className="px-0.5 text-center font-normal whitespace-nowrap" title={`${d} — タップでこの日の全差分`}>
-                  <Link href={dayHref(d)} className={`block rounded px-0.5 ${dayOn ? 'bg-accent text-white dark:text-black' : 'text-muted hover:text-fg'}`}>
+                  <Link href={dayHref(d)} scroll={false} className={`block rounded px-0.5 ${dayOn ? 'bg-accent text-white dark:text-black' : 'text-muted hover:text-fg'}`}>
                     <div>{maintDays.has(d) ? '⚙' : ''}</div><div>{md(d)}</div>
                   </Link>
                 </th>
@@ -63,7 +63,7 @@ export function FileHeatmap({ host, range, areas, days, cells, maintDays, sel }:
                   if (!c) return <td key={d} className="text-center"><span className="inline-block h-6 w-7 rounded border border-line/40 align-middle" /></td>;
                   return (
                     <td key={d} className="p-0 text-center">
-                      <Link href={href(area, d)} className={`inline-flex h-6 w-7 items-center justify-center rounded align-middle font-semibold ${SEV_BG[c.sev] ?? SEV_BG.low} ${on ? 'ring-2 ring-accent ring-inset' : ''}`} title={`${area} ${d}：${c.n}件（最悪 ${c.sev}）`}>
+                      <Link href={href(area, d)} scroll={false} className={`inline-flex h-6 w-7 items-center justify-center rounded align-middle font-semibold ${SEV_BG[c.sev] ?? SEV_BG.low} ${on ? 'ring-2 ring-accent ring-inset' : ''}`} title={`${area} ${d}：${c.n}件（最悪 ${c.sev}）`}>
                         {c.n}
                       </Link>
                     </td>

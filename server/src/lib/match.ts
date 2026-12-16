@@ -462,7 +462,7 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
       await recordEvent({ hostId, systemRoot: root, kind: 'system_new', important: imp > 0, count: n,
         title: `${host.name}：新しいシステム「${names.get(root) ?? root}」を検出（未対応 ${n}件${imp ? `、うち KEV・緊急 ${imp}件` : ''}を基準線に）` });
       await raiseAlert({
-        kind: 'baseline', severity: 'info', hostId,
+        kind: 'baseline', severity: 'info', hostId, status: 'resolved',
         title: `[${host.name}] 新しいシステム「${names.get(root) ?? root}」を検出：未対応の脆弱性 ${n}件を基準線にしました`,
         detail: '以降は新しく見つかったものだけを通知します。',
         dedupeKey: `baseline:${hostId}:system:${root}`,
@@ -475,7 +475,7 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
   for (const src of newSources) {
     const n = [...cands.values()].filter((c) => c.source === src).length;
     await raiseAlert({
-      kind: 'baseline', severity: 'info', hostId,
+      kind: 'baseline', severity: 'info', hostId, status: 'resolved',
       title: `[${host.name}] ${src === 'os-advisory' ? 'OSの未適用セキュリティ更新' : 'アプリ依存の脆弱性'}の取得を開始：${n}件を基準線にしました`,
       detail: '以降は新しく見つかったものだけを通知します。',
       dedupeKey: `baseline:${hostId}:${src}`,
@@ -490,7 +490,7 @@ export async function matchHost(hostId: string): Promise<{ open: number; added: 
     const by = Object.fromEntries(c.map((r) => [r.severity, Number(r.n)]));
     const kevN = c.reduce((s, r) => s + Number(r.k), 0);
     await raiseAlert({
-      kind: 'baseline', severity: 'info', hostId,
+      kind: 'baseline', severity: 'info', hostId, status: 'resolved',
       title: `[${host.name}] 登録完了：未対応の脆弱性 ${c.reduce((s, r) => s + Number(r.n), 0)}件を基準線にしました`,
       detail: `緊急 ${by.critical ?? 0} / 高 ${by.high ?? 0} / 中 ${by.medium ?? 0} / 低 ${by.low ?? 0} / 不明 ${by.unknown ?? 0} / KEV ${kevN}\n以降は新しく見つかったものだけを通知します。`,
       dedupeKey: `baseline:${hostId}`,

@@ -13,14 +13,17 @@ export interface NewAlert {
   title: string;
   detail?: string;
   dedupeKey: string;
+  // One-time "point" notices (e.g. baseline/enrollment) should still be mailed once (notified_at is independent
+  // of status) but must not linger as an open alert forever. Pass 'resolved' for those.
+  status?: 'open' | 'resolved';
 }
 
 // Idempotent: the same dedupe key never creates a second alert.
 export async function raiseAlert(a: NewAlert): Promise<boolean> {
   const r = await q1<{ id: string }>(
-    `INSERT INTO alerts(kind, severity, host_id, title, detail, dedupe_key) VALUES ($1,$2,$3,$4,$5,$6)
+    `INSERT INTO alerts(kind, severity, host_id, title, detail, dedupe_key, status) VALUES ($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
-    [a.kind, a.severity, a.hostId ?? null, nul(a.title).slice(0, 500), nul(a.detail ?? '').slice(0, 10000), nul(a.dedupeKey).slice(0, 1000)],
+    [a.kind, a.severity, a.hostId ?? null, nul(a.title).slice(0, 500), nul(a.detail ?? '').slice(0, 10000), nul(a.dedupeKey).slice(0, 1000), a.status ?? 'open'],
   );
   return !!r;
 }

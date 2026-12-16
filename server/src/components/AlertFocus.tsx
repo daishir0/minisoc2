@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { q } from '@/lib/db';
 import { Sev, ago } from '@/components/ui';
 import { Masked } from '@/components/Mask';
@@ -23,8 +24,13 @@ export async function AlertFocus({
 }: { hostId?: string; kinds: string[]; focus?: string; dedupeLike?: string; dedupeNotLike?: string; label?: string;
      onSuppress?: (fd: FormData) => void | Promise<void>; suppressLabel?: string }) {
   if (!hostId || !/^[0-9a-f-]{36}$/.test(hostId) || kinds.length === 0) return null;
+  const focused = !!focus && /^\d{1,19}$/.test(focus); // alert id is a bigint, not a uuid
   const params: unknown[] = [kinds, hostId];
   const where = ["a.status='open'", 'a.kind = ANY($1)', 'a.host_id=$2'];
+  // One-time info notices (enrollment / baseline established) are history, not an anomaly to act on — keep
+  // them out of this banner. The exception is an alert the reader clicked in a mail (focus): always show it.
+  if (focused) { params.push(focus); where.push(`(a.severity <> 'info' OR a.id::text = $${params.length})`); }
+  else where.push(`a.severity <> 'info'`);
   if (dedupeLike) { params.push(dedupeLike); where.push(`a.dedupe_key LIKE $${params.length}`); }
   if (dedupeNotLike) { params.push(dedupeNotLike); where.push(`a.dedupe_key NOT LIKE $${params.length}`); }
   const rows = await q<Row>(
@@ -34,6 +40,18 @@ export async function AlertFocus({
       ORDER BY a.created_at DESC LIMIT 20`, params);
 
   const hostName = rows[0]?.host ?? null;
+
+  // Normal browsing (no notification deep-link): don't take over the page. Stay silent when nothing is open;
+  // show only a slim one-line pointer when there are genuine (non-info) open alerts for this host.
+  if (!focused) {
+    if (rows.length === 0) return null;
+    return (
+      <Link href={`/alerts?host=${hostId}`} className="flex flex-wrap items-center gap-2 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-xs text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+        <span>⚠ 未対応のアラート {rows.length}件{rows[0] ? `（最新 ${ago(rows[0].created_at)}）` : ''}</span>
+        <span className="ml-auto underline">一覧へ →</span>
+      </Link>
+    );
+  }
 
   if (rows.length === 0) {
     return (
