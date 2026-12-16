@@ -11,6 +11,8 @@ import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
 import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, renamePasskeyAction } from '../actions';
 import { IntegrationsPanel } from '@/components/IntegrationsPanel';
+import { InlineEdit } from '@/components/InlineEdit';
+import { ConfirmButton } from '@/components/ConfirmButton';
 import { listPasskeys } from '@/lib/webauthn';
 import { PasskeyManager } from '@/components/PasskeyManager';
 
@@ -158,19 +160,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 <td className="whitespace-nowrap text-xs text-muted">{uu.last_login_at ? new Date(uu.last_login_at).toLocaleString('ja-JP') : '未ログイン'}</td>
                 <td>
                   <div className="flex flex-wrap items-center gap-2">
-                    <form action={changeUserEmailAction} className="flex items-center gap-1">
-                      <input type="hidden" name="id" value={uu.id} />
-                      <input name="email" type="email" className="input h-7 w-48 text-xs" defaultValue={uu.email} autoComplete="off" aria-label="メールアドレスを変更" />
-                      <button className="btn-ghost text-xs">メール変更</button>
-                    </form>
-                    <form action={resetUserPasswordAction} className="flex items-center gap-1">
-                      <input type="hidden" name="id" value={uu.id} />
-                      <input name="password" type="text" className="input h-7 w-36 text-xs" placeholder="新しいパスワード" autoComplete="off" />
-                      <button className="btn-ghost text-xs">再設定</button>
-                    </form>
-                    {uu.id !== user?.id && (
-                      <form action={deleteUserAction}><input type="hidden" name="id" value={uu.id} /><button className="btn-ghost text-xs text-red-600">削除</button></form>
-                    )}
+                    <InlineEdit action={changeUserEmailAction} hidden={{ id: uu.id }} field="email" value={uu.email} type="email" editLabel="メール変更" saveLabel="変更" inputClass="input h-8 w-56 text-xs" />
+                    <InlineEdit action={resetUserPasswordAction} hidden={{ id: uu.id }} field="password" type="text" revealLabel="パスワード再設定" saveLabel="設定" placeholder="新しいパスワード（8字以上）" inputClass="input h-8 w-48 text-xs" />
+                    {uu.id !== user?.id && <ConfirmButton action={deleteUserAction} hidden={{ id: uu.id }} label="削除" danger />}
                   </div>
                 </td>
               </tr>
@@ -234,16 +226,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             {passkeys.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
                 <span className="font-medium">🔑</span>
-                <form action={renamePasskeyAction} className="flex items-center gap-1">
-                  <input type="hidden" name="id" value={p.id} />
-                  <input name="name" defaultValue={p.device_name || 'パスキー'} className="input h-7 w-40 text-xs" aria-label="パスキー名を変更" autoComplete="off" />
-                  <button className="btn-ghost text-xs">名前を変更</button>
-                </form>
+                <InlineEdit action={renamePasskeyAction} hidden={{ id: p.id }} field="name" value={p.device_name || 'パスキー'} editLabel="名前を変更" saveLabel="変更" inputClass="input h-8 w-44 text-xs" />
                 <span className="text-xs text-muted">登録 {new Date(p.created_at).toLocaleDateString('ja-JP')}{p.last_used_at ? `・最終 ${new Date(p.last_used_at).toLocaleDateString('ja-JP')}` : '・未使用'}</span>
-                <form action={deletePasskeyAction} className="ml-auto">
-                  <input type="hidden" name="id" value={p.id} />
-                  <button className="btn-ghost text-xs text-red-600">削除</button>
-                </form>
+                <span className="ml-auto"><ConfirmButton action={deletePasskeyAction} hidden={{ id: p.id }} label="削除" danger /></span>
               </li>
             ))}
           </ul>

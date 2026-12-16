@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { Masked, MaskFree } from '@/components/Mask';
 import { Card, Sev, ago } from '@/components/ui';
 import { HostTypeCompare } from '@/components/HostTypeCompare';
+import { InlineEdit } from '@/components/InlineEdit';
 import { PullTestButton } from '@/components/PullTestButton';
 import { CRITICALITY, EXPOSURE } from '@/lib/systemmeta';
 import { q, q1 } from '@/lib/db';
@@ -225,10 +226,7 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
           <ul className="text-sm">{eco.map((e) => <li key={e.ecosystem}>{e.ecosystem}: {e.n}</li>)}</ul>
         </Card>
         <Card title="管理">
-          <form action={hostAction} className="flex gap-2">
-            <input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value="rename" />
-            <input className="input" name="name" defaultValue={h.name} /><button className="btn-ghost">名前を変更</button>
-          </form>
+          <div className="flex items-center gap-2 text-sm"><span className="text-muted">ホスト名：</span><InlineEdit action={hostAction} hidden={{ id: h.id, op: 'rename' }} field="name" value={h.name} editLabel="名前を変更" saveLabel="変更" inputClass="input h-8 w-56 text-sm" /></div>
           <div className="mt-3 flex flex-wrap gap-2">
             <form action={hostAction}><input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value="rematch" /><PendingButton className="btn-ghost" pendingText="再照合中…" >今すぐ再照合</PendingButton></form>
             <form action={hostAction}><input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value={h.disabled ? 'enable' : 'disable'} /><button className="btn-ghost">{h.disabled ? '有効にする' : (pull ? '無効にする（収集を停止）' : '無効にする（報告を拒否）')}</button></form>
