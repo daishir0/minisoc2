@@ -312,19 +312,25 @@ async function fileDailySnapshot() {
   if (now.getHours() < policy.fullRematchHour || last.date === today) return;
   const hosts = await q<{ id: string; name: string }>('SELECT id, name FROM hosts WHERE NOT disabled');
   for (const h of hosts) {
-    const base = await q<{ path: string; sha: string }>('SELECT path, sha FROM host_file_baseline WHERE host_id=$1', [h.id]);
+    const base = await q<{ path: string; sha: string; size: string; mtime: string }>('SELECT path, sha, size, mtime FROM host_file_baseline WHERE host_id=$1', [h.id]);
     if (!base.length) continue;
-    const snap = new Map((await q<{ path: string; sha: string }>('SELECT path, sha FROM host_file_snap WHERE host_id=$1', [h.id])).map((r) => [r.path, r.sha]));
+    const snap = new Map((await q<{ path: string; sha: string; size: string; mtime: string }>('SELECT path, sha, size, mtime FROM host_file_snap WHERE host_id=$1', [h.id]))
+      .map((r) => [r.path, { sha: r.sha, size: Number(r.size), mtime: Number(r.mtime) }]));
+    // Changed = SHA differs (hashed code subset) or size/mtime moved (everything else) — same rule as the
+    // real-time detection, so the daily heatmap catches content edits on large/binary files too.
+    const moved = (p: { sha: string; size: number; mtime: number }, b: { sha: string; size: number; mtime: number }) =>
+      (p.sha && b.sha) ? p.sha !== b.sha : (p.size !== b.size || p.mtime !== b.mtime);
     if (snap.size) { // skip the diff on the very first capture for a host
       const diffs: { path: string; kind: string; sev: string; old: string; neu: string }[] = [];
       const seen = new Set<string>();
       for (const b of base) {
         seen.add(b.path);
+        const cur = { sha: b.sha, size: Number(b.size), mtime: Number(b.mtime) };
         const prev = snap.get(b.path);
         if (prev === undefined) diffs.push({ path: b.path, kind: 'added', sev: pathSeverity(b.path), old: '', neu: b.sha });
-        else if (prev !== b.sha) diffs.push({ path: b.path, kind: 'changed', sev: pathSeverity(b.path), old: prev, neu: b.sha });
+        else if (moved(prev, cur)) diffs.push({ path: b.path, kind: 'changed', sev: pathSeverity(b.path), old: prev.sha, neu: b.sha });
       }
-      for (const [p, s] of snap) if (!seen.has(p)) diffs.push({ path: p, kind: 'removed', sev: pathSeverity(p), old: s, neu: '' });
+      for (const [p, s] of snap) if (!seen.has(p)) diffs.push({ path: p, kind: 'removed', sev: pathSeverity(p), old: s.sha, neu: '' });
       await q('DELETE FROM host_file_day WHERE host_id=$1 AND day=$2', [h.id, today]);
       for (let i = 0; i < diffs.length; i += 2000) {
         const c = diffs.slice(i, i + 2000);
@@ -342,7 +348,8 @@ async function fileDailySnapshot() {
       await c.query('DELETE FROM host_file_snap WHERE host_id=$1', [h.id]);
       for (let i = 0; i < base.length; i += 2000) {
         const ch = base.slice(i, i + 2000);
-        await c.query('INSERT INTO host_file_snap(host_id, path, sha) SELECT $1, * FROM unnest($2::text[], $3::text[])', [h.id, ch.map((x) => x.path), ch.map((x) => x.sha)]);
+        await c.query('INSERT INTO host_file_snap(host_id, path, sha, size, mtime) SELECT $1, * FROM unnest($2::text[], $3::text[], $4::bigint[], $5::bigint[])',
+          [h.id, ch.map((x) => x.path), ch.map((x) => x.sha), ch.map((x) => Number(x.size)), ch.map((x) => Number(x.mtime))]);
       }
     });
   }

@@ -126,7 +126,8 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
     `SELECT h.name, h.kind, COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END,'') AS address,
        h.file_baseline_at AS baseline_at, (SELECT count(*) FROM host_file_baseline b WHERE b.host_id=h.id) AS files,
        (SELECT count(*) FROM host_file_day d WHERE d.host_id=h.id AND d.sev='critical' AND d.acked_at IS NULL AND d.day > current_date - 30) AS unacked,
-       h.boot_at AS boot, h.os_pkg_changed_at AS pkg, COALESCE(pt.last_poll_at, h.last_seen_at) AS last_collect
+       h.boot_at AS boot, h.os_pkg_changed_at AS pkg,
+       (SELECT max(received_at) FROM reports r WHERE r.host_id=h.id) AS last_collect
      FROM hosts h LEFT JOIN pull_targets pt ON pt.host_id=h.id WHERE h.id=$1`, [hostId]))[0];
   if (!hrow) return <Card title="ファイル改ざん">ホストが見つかりません。</Card>;
   const name = hrow.name, address = hrow.address;

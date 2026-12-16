@@ -11,7 +11,6 @@ import { decrypt } from './secrets';
 import { ingestReport, type HostRow } from './ingest';
 import { ingestLogs } from './logs';
 import { getPolicy } from './settings';
-import { raiseAlert } from './alerts';
 import type { DiskInfo, LogEntry, Pkg, ProcInfo, Report } from './payload';
 
 export interface PullTarget {
@@ -59,8 +58,11 @@ function buildScript(t: PullTarget, aideCap: number = AIDE_FILE_MAX_DEFAULT): st
   // read, and a per-poll byte budget bounds the work (a shared host may keep ~a year of daily logs).
   const logBlocks = logs.map((g) => `for f in ${g}; do [ -f "$f" ] || continue; sz=$(_sz "$f"); age=$(( (NOW - $(_mt "$f")) / 86400 )); [ "$age" -gt ${LOG_AGE_DAYS} ] && continue; prev=$(getoff "$f"); printf '@@LOG %s %s@@\\n' "$f" "$sz"; if [ "$TOT" -lt ${LOG_BUDGET} ]; then case "$f" in *.gz) if [ "$prev" -eq 0 ] && [ "$sz" -gt 0 ]; then zcat "$f" 2>/dev/null | head -c ${LOG_CHUNK} | _b64; TOT=$((TOT+sz)); fi ;; *) if [ "$sz" -lt "$prev" ]; then prev=0; fi; if [ "$sz" -gt "$prev" ]; then tail -c +$((prev+1)) "$f" 2>/dev/null | head -c ${LOG_CHUNK} | _b64; TOT=$((TOT+sz-prev)); fi ;; esac; fi; printf '\\n@@ENDLOG@@\\n'; done`).join('\n');
   const offs = Object.entries(t.log_state).filter(([p]) => safePath(p)).map(([p, n]) => `${p}\t${n}`).join('\n');
-  // AIDE-style integrity: hash files under the configured directories (read-only), pruning excludes
-  // and dependency dirs. Bounded by aideCap to keep a poll cheap.
+  // File integrity under the configured directories (read-only), pruning excludes and dependency dirs.
+  // Change detection is by size+mtime (a cheap `stat` over EVERY file — seconds even for tens of thousands
+  // of files/GBs, since no content is read), which scales to large web trees where full-content hashing can
+  // never finish inside the SSH timeout. Content SHA is computed only for a bounded subset of server-side
+  // CODE/config files (php/sh/conf …), so an edit that preserves size+mtime is still caught on those.
   const aidePaths = t.aide_paths.filter(safePath);
   const aideExcl = t.aide_excludes.filter(safePath);
   // safePath forbids quotes/spaces/shell metachars (only [A-Za-z0-9._/*~-]), so single-quoting the
@@ -70,12 +72,16 @@ function buildScript(t: PullTarget, aideCap: number = AIDE_FILE_MAX_DEFAULT): st
   const q1 = (s: string) => `'${s}'`;
   const prune = ['-name node_modules', '-name .git', '-name vendor',
     ...aideExcl.flatMap((e) => [`-path ${q1(e)}`, `-path ${q1(e + '/*')}`])].join(' -o ');
-  // One pass: awk forwards the first `aideCap` matches to be hashed and, at END, emits the TOTAL number
-  // of matching files as @@AIDETOTAL <total> <cap>@@. The while loop hashes each path but passes the
-  // marker line through untouched, so the server can tell when the scan was truncated (total > cap) and
-  // notify. File paths never start with "@@AIDETOTAL ", so the guard is unambiguous.
-  const findAide = aidePaths.length
-    ? `find ${aidePaths.join(' ')} \\( ${prune} \\) -prune -o -type f -print 2>/dev/null | awk -v max=${aideCap} 'NR<=max{print} END{print "@@AIDETOTAL " NR " " max "@@"}' | while read -r f; do case "$f" in "@@AIDETOTAL "*) printf '%s\\n' "$f"; continue;; esac; printf '%s %s\\n' "$(_shaf "$f")" "$f"; done`
+  const findBase = `find ${aidePaths.join(' ')} \\( ${prune} \\) -prune -o -type f`;
+  // stat every file → "<size> <mtime> <path>" (GNU `-c` vs BSD `-f`, detected once). Full coverage, no cap.
+  const statAll = aidePaths.length
+    ? `if stat -f '%z' . >/dev/null 2>&1; then ${findBase} -print 2>/dev/null | tr '\\n' '\\0' | xargs -0 stat -f '%z %m %N' 2>/dev/null; else ${findBase} -print 2>/dev/null | tr '\\n' '\\0' | xargs -0 stat -c '%s %Y %n' 2>/dev/null; fi`
+    : 'true';
+  // SHA only the server-side code/config subset (bounded by aideCap), batched for speed.
+  const CODE = ['*.php', '*.phtml', '*.phar', '.htaccess', '*.conf', '*.config', '*.ini', '*.sh', '*.bash', '*.py', '*.pl', '*.cgi', '*.rb', '*.sql']
+    .map((n) => `-name ${q1(n)}`).join(' -o ');
+  const shaSubset = aidePaths.length
+    ? `${findBase} \\( ${CODE} \\) -print 2>/dev/null | head -n ${aideCap} | _shabatch`
     : 'true';
   return `#!/bin/sh
 set -u
@@ -84,6 +90,20 @@ _sz() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null || echo 0; }
 _mt() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 _b64() { if command -v base64 >/dev/null 2>&1; then base64; else openssl base64 -A 2>/dev/null; fi | tr -d '\\n'; }
 _shaf() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" 2>/dev/null; else openssl dgst -sha256 "$1" 2>/dev/null; fi | grep -oE '[0-9a-f]{64}' | head -1; }
+# Hash many files read from stdin (one path per line) → lines of "<sha256> <path>". Batched sha256sum
+# (one process for many files) when available, else a per-file openssl fallback. Far faster than one
+# process per file, so large integrity scans complete within the SSH timeout.
+_shabatch() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    tr '\\n' '\\0' | xargs -0 sha256sum 2>/dev/null
+  elif command -v shasum >/dev/null 2>&1; then
+    tr '\\n' '\\0' | xargs -0 shasum -a 256 2>/dev/null
+  elif command -v sha256 >/dev/null 2>&1; then
+    tr '\\n' '\\0' | xargs -0 sha256 -r 2>/dev/null
+  else
+    while IFS= read -r f; do [ -n "$f" ] && printf '%s %s\\n' "$(openssl dgst -sha256 "$f" 2>/dev/null | grep -oE '[0-9a-f]{64}' | head -1)" "$f"; done
+  fi
+}
 _shas() { if command -v sha256sum >/dev/null 2>&1; then sha256sum 2>/dev/null; else openssl dgst -sha256 2>/dev/null; fi | grep -oE '[0-9a-f]{64}' | head -1; }
 getoff() { awk -F'\\t' -v k="$1" '$1==k{print $2; f=1} END{if(!f)print 0}' <<EOF2
 ${offs}
@@ -107,8 +127,10 @@ echo '@@SSHKEY@@'; for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && ssh-k
 echo '@@HASH@@'
 for f in "$HOME/.ssh/authorized_keys" "$HOME/.ssh/known_hosts" "$HOME/.ssh/config"; do [ -f "$f" ] && printf '%s %s\\n' "$(_shaf "$f")" "$f"; done
 cr=$(crontab -l 2>/dev/null | _shas); [ -n "$cr" ] && printf '%s crontab\\n' "$cr"
+echo '@@AIDESTAT@@'
+${statAll}
 echo '@@AIDEHASH@@'
-${findAide}
+${shaSubset}
 echo '@@LOCKS@@'
 ${findLocks} | while read -r f; do sz=$(_sz "$f"); [ "$sz" -gt ${FILE_MAX} ] && continue; printf '@@LOCK %s %s@@\\n' "$f" "$sz"; _b64 < "$f"; printf '\\n@@ENDLOCK@@\\n'; done
 echo '@@PROJDIRS@@'
@@ -193,7 +215,7 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000, onStep?: 
 // Only the top-level section headers terminate a section. The LOCKS/LOGS payloads contain their own
 // @@LOCK …@@ / @@ENDLOCK@@ (and @@LOG …@@ / @@ENDLOG@@) markers, which must NOT be treated as the
 // next section, or the section would be cut off at its first block.
-const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|CONNS|SSHKEY|HASH|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
+const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|CONNS|SSHKEY|HASH|AIDESTAT|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
 function section(out: string, name: string): string {
   const start = out.indexOf(`@@${name}@@`);
   if (start < 0) return '';
@@ -419,32 +441,26 @@ export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ o
     const m = line.match(/^([0-9a-f]{64})\s+(.+)$/);
     if (m) fileHashes[m[2].trim()] = m[1];
   }
-  // AIDE integrity file list = the SSH/cron hashes plus the configured directory scan (if any).
+  // File integrity: size+mtime for EVERY file (full coverage, cheap) + SHA for the code/config subset.
+  // Detection is size/mtime-based; SHA (when present) gives stronger assurance on server-side code.
+  const aideStat = new Map<string, { s: number; m: number }>();
+  for (const line of section(out, 'AIDESTAT').split('\n')) {
+    const m = line.match(/^(\d+)\s+(\d+)\s+(.+)$/);
+    if (m) aideStat.set(m[3].trim(), { s: Number(m[1]), m: Number(m[2]) });
+  }
   const aideHashes: Record<string, string> = {};
-  let aideTotal = 0;
   for (const line of section(out, 'AIDEHASH').split('\n')) {
-    const tm = line.match(/^@@AIDETOTAL\s+(\d+)\s+(\d+)@@$/);
-    if (tm) { aideTotal = Number(tm[1]); continue; }
     const m = line.match(/^([0-9a-f]{64})\s+(.+)$/);
     if (m) aideHashes[m[2].trim()] = m[1];
   }
-  // The scan hashed at most aideCap files; when the configured directories hold more, the integrity
-  // baseline only covers the first aideCap of them (an attacker could alter a file beyond the cap
-  // undetected). Surface it as a medium alert + a live-test warning so the operator can raise the cap
-  // in 設定 or narrow the watched directories. Dedupe per host+cap so it recurs only when the cap changes.
-  if (t.aide_paths.filter(safePath).length > 0 && aideTotal > aideCap) {
-    step({ step: 'parse', status: 'run', detail: `⚠ 改ざん検知の対象が上限 ${aideCap.toLocaleString()} 件を超えています（実際 ${aideTotal.toLocaleString()} 件）。上限までのみ監視中です。` });
-    await raiseAlert({
-      kind: 'scan', severity: 'medium', hostId,
-      title: `[${host.name}] 改ざん検知の対象ファイルが上限を超過（${aideTotal.toLocaleString()} 件 / 上限 ${aideCap.toLocaleString()} 件）`,
-      detail: `プル型ホスト ${host.name} の改ざん検知で、監視対象ディレクトリ配下に ${aideTotal.toLocaleString()} 件のファイルがありますが、1回の収集でハッシュする上限 ${aideCap.toLocaleString()} 件に達したため、上限を超えた分は監視できていません。設定画面の「改ざん検知：1回の最大ファイル数（プル型ホスト用）」を引き上げるか、監視ディレクトリ／除外設定を見直してください。`,
-      dedupeKey: `scan-aidecap:${hostId}:${aideCap}`,
-    });
-  }
-  const files = Object.entries({ ...fileHashes, ...aideHashes }).map(([p, h]) => ({ p, h, s: 0, m: 0 }));
-  // A configured but empty/failed scan would look like mass deletion; treat a near-empty result as partial
-  // so the server-side baseline does not delete everything (it keeps missing files on a truncated scan).
-  const aideTruncated = t.aide_paths.filter(safePath).length > 0 && Object.keys(aideHashes).length === 0;
+  // The SSH/cron hashes (no size/mtime) plus every stat'd file under the watched dirs (with its SHA when it
+  // is in the hashed code subset). A configured directory scan that returned nothing (stat failed / timeout)
+  // is treated as truncated so the server keeps — does not delete — the existing baseline.
+  const files = [
+    ...Object.entries(fileHashes).map(([p, h]) => ({ p, h, s: 0, m: 0 })),
+    ...[...aideStat].map(([p, sm]) => ({ p, h: aideHashes[p] ?? '', s: sm.s, m: sm.m })),
+  ];
+  const aideTruncated = t.aide_paths.filter(safePath).length > 0 && aideStat.size === 0;
 
   const report: Report = {
     schema: 1,

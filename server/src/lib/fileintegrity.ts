@@ -76,8 +76,16 @@ export async function ingestFiles(
   if (!Array.isArray(files)) return; // not collected this run
 
   const base = new Map(
-    (await q<{ path: string; sha: string }>('SELECT path, sha FROM host_file_baseline WHERE host_id=$1', [host.id])).map((r) => [r.path, r.sha]),
+    (await q<{ path: string; sha: string; size: string; mtime: string }>('SELECT path, sha, size, mtime FROM host_file_baseline WHERE host_id=$1', [host.id]))
+      .map((r) => [r.path, { sha: r.sha, size: Number(r.size), mtime: Number(r.mtime) }]),
   );
+  // A file changed when its SHA differs (for the hashed code subset) or, for files tracked only by metadata
+  // (large/binary content not hashed), when size or mtime moved — the cheap, scalable signal (like snapdiff).
+  const isChanged = (prev: { sha: string; size: number; mtime: number }, f: FileHash) =>
+    (prev.sha && f.h) ? prev.sha !== f.h : (prev.size !== f.s || prev.mtime !== f.m);
+  // Dedupe discriminator so a SECOND distinct change to the same path re-alerts (baseline is auto-promoted);
+  // the SHA when hashed, else the new size:mtime.
+  const changeTok = (f: FileHash) => f.h || `${f.s}:${f.m}`;
   const firstBaseline = base.size === 0;
   // Until a non-truncated scan has arrived the baseline is still converging: a file "first seen" is
   // a pre-existing file the earlier (budget-limited) scan had not reached, not a real addition.
@@ -93,11 +101,11 @@ export async function ingestFiles(
   if (!firstBaseline) {
     for (const [p, f] of reported) {
       const prev = base.get(p);
-      if (prev === undefined) { if (complete) changes.push({ path: p, kind: 'added', sev: pathSeverity(p), sha: f.h }); } // else: converging, absorb quietly
-      else if (prev !== f.h) changes.push({ path: p, kind: 'changed', sev: pathSeverity(p), sha: f.h });
+      if (prev === undefined) { if (complete) changes.push({ path: p, kind: 'added', sev: pathSeverity(p), sha: changeTok(f) }); } // else: converging, absorb quietly
+      else if (isChanged(prev, f)) changes.push({ path: p, kind: 'changed', sev: pathSeverity(p), sha: changeTok(f) });
     }
     if (!truncated) {
-      for (const p of base.keys()) if (!reported.has(p)) changes.push({ path: p, kind: 'removed', sev: pathSeverity(p), sha: base.get(p) ?? '' });
+      for (const p of base.keys()) if (!reported.has(p)) changes.push({ path: p, kind: 'removed', sev: pathSeverity(p), sha: base.get(p)?.sha ?? '' });
     }
   }
 
