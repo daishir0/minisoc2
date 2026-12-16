@@ -15,6 +15,7 @@ export async function GET(req: Request) {
 
   type Row = { ts: Date | null; received_at: Date; source: string; message: string; host: string };
   let rows: Row[];
+  let fellBack = false; // true when the time window held nothing so we showed the newest available lines
   if (ruleOk) {
     const p: unknown[] = [ruleOk]; let w = 'lh.rule_id=$1';
     if (hostOk) { p.push(hostOk); w += ` AND lh.host_id=$${p.length}`; }
@@ -30,10 +31,25 @@ export async function GET(req: Request) {
     const vhost = sp.get('vhost'); if (vhost && /^[\w.*-]{1,120}$/.test(vhost)) { p.push(`%${vhost}%`); where.push(`l.source ILIKE $${p.length}`); }
     const status = sp.get('status'); if (status && /^[1-5](xx|\d\d)$/.test(status)) { p.push(status.endsWith('xx') ? `" ${status[0]}[0-9][0-9] ` : `" ${status} `); where.push(`l.message ~ $${p.length}`); }
     const text = sp.get('q'); if (text) { p.push(`%${text}%`); where.push(`l.message ILIKE $${p.length}`); }
-    if (dayOk) { p.push(dayOk); where.push(`(coalesce(l.ts, l.received_at) AT TIME ZONE 'UTC')::date = $${p.length}::date`); }
-    else { p.push(String(hours)); where.push(`l.received_at > now() - ($${p.length} || ' hours')::interval`); }
-    rows = await q<Row>(`SELECT l.ts, l.received_at, l.source, l.message, h.name AS host FROM raw_logs l JOIN hosts h ON h.id=l.host_id
-      WHERE ${where.join(' AND ')} ORDER BY l.received_at DESC, l.ts DESC NULLS LAST LIMIT 300`, p);
+    const sel = `SELECT l.ts, l.received_at, l.source, l.message, h.name AS host FROM raw_logs l JOIN hosts h ON h.id=l.host_id`;
+    const order = `ORDER BY l.received_at DESC, l.ts DESC NULLS LAST LIMIT 300`;
+    if (dayOk) {
+      // Explicit day: honour it exactly (empty is a real answer the UI explains via retention).
+      p.push(dayOk); where.push(`(coalesce(l.ts, l.received_at) AT TIME ZONE 'UTC')::date = $${p.length}::date`);
+      rows = await q<Row>(`${sel} WHERE ${where.join(' AND ')} ${order}`, p);
+    } else {
+      // Relative window first; if nothing landed in it (e.g. a pull host whose gz logs were last ingested
+      // days ago, with NULL line-timestamps), fall back to the newest available lines for the same filter so
+      // the viewer is never blank while the host clearly has logs.
+      const tp = [...p, String(hours)];
+      const tw = [...where, `l.received_at > now() - ($${tp.length} || ' hours')::interval`];
+      rows = await q<Row>(`${sel} WHERE ${tw.join(' AND ')} ${order}`, tp);
+      if (rows.length === 0) {
+        rows = await q<Row>(`${sel}${where.length ? ' WHERE ' + where.join(' AND ') : ''} ${order}`, p);
+        fellBack = rows.length > 0;
+      }
+    }
   }
-  return Response.json({ lines: rows });
+  const latest = hostOk ? (await q<{ t: Date | null }>('SELECT max(received_at) t FROM raw_logs WHERE host_id=$1', [hostOk]))[0]?.t ?? null : null;
+  return Response.json({ lines: rows, fellBack, latest });
 }

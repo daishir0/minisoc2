@@ -27,17 +27,23 @@ export function FileHeatmap({ host, range, areas, days, cells, maintDays, sel }:
   cells: Record<string, Record<string, HeatCell>>; maintDays: Set<string>; sel?: { day?: string; area?: string };
 }) {
   const href = (area: string, day: string) => `/integrity?host=${host}&range=${range}&area=${encodeURIComponent(area)}&day=${day}`;
+  const dayHref = (day: string) => `/integrity?host=${host}&range=${range}&day=${day}`;
   return (
     <div className="overflow-x-auto [scrollbar-width:thin]">
       <table className="border-separate border-spacing-0.5 text-[11px]">
         <thead>
           <tr>
             <th className="sticky left-0 z-10 bg-panel px-1 text-left font-normal text-muted">領域＼日</th>
-            {days.map((d) => (
-              <th key={d} className="px-0.5 text-center font-normal text-muted whitespace-nowrap" title={d}>
-                <div>{maintDays.has(d) ? '⚙' : ''}</div><div>{md(d)}</div>
-              </th>
-            ))}
+            {days.map((d) => {
+              const dayOn = sel?.day === d && !sel?.area;
+              return (
+                <th key={d} className="px-0.5 text-center font-normal whitespace-nowrap" title={`${d} — タップでこの日の全差分`}>
+                  <Link href={dayHref(d)} className={`block rounded px-0.5 ${dayOn ? 'bg-accent text-white dark:text-black' : 'text-muted hover:text-fg'}`}>
+                    <div>{maintDays.has(d) ? '⚙' : ''}</div><div>{md(d)}</div>
+                  </Link>
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>

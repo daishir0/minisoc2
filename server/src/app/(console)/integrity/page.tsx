@@ -122,11 +122,11 @@ async function FleetView(hosts: { id: string; name: string; kind: string }[]) {
 }
 
 async function HostView(hostId: string, range: number, selDay?: string, selArea?: string) {
-  const hrow = (await q<{ name: string; kind: string; address: string; baseline_at: Date | null; files: string; unacked: string; boot: Date | null; pkg: Date | null }>(
+  const hrow = (await q<{ name: string; kind: string; address: string; baseline_at: Date | null; files: string; unacked: string; boot: Date | null; pkg: Date | null; last_collect: Date | null }>(
     `SELECT h.name, h.kind, COALESCE(CASE WHEN h.kind='pull' THEN pt.ssh_host ELSE h.hostname END,'') AS address,
        h.file_baseline_at AS baseline_at, (SELECT count(*) FROM host_file_baseline b WHERE b.host_id=h.id) AS files,
        (SELECT count(*) FROM host_file_day d WHERE d.host_id=h.id AND d.sev='critical' AND d.acked_at IS NULL AND d.day > current_date - 30) AS unacked,
-       h.boot_at AS boot, h.os_pkg_changed_at AS pkg
+       h.boot_at AS boot, h.os_pkg_changed_at AS pkg, COALESCE(pt.last_poll_at, h.last_seen_at) AS last_collect
      FROM hosts h LEFT JOIN pull_targets pt ON pt.host_id=h.id WHERE h.id=$1`, [hostId]))[0];
   if (!hrow) return <Card title="ファイル改ざん">ホストが見つかりません。</Card>;
   const name = hrow.name, address = hrow.address;
@@ -168,9 +168,20 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
     return '未説明（要確認）';
   };
 
-  // Selected cell detail.
-  const detail = selDay && selArea
-    ? rows.filter((r) => r.day === selDay && pathArea(r.path) === selArea)
+  // Day-level aggregation for the "日別の変化" list + for auto-selecting the newest day that has changes.
+  const dayAgg = new Map<string, { n: number; worst: string; kinds: Record<string, number> }>();
+  for (const r of rows) {
+    const a = dayAgg.get(r.day) ?? { n: 0, worst: 'low', kinds: {} };
+    a.n++; if (SEV_RANK[r.sev] < SEV_RANK[a.worst]) a.worst = r.sev; a.kinds[r.kind] = (a.kinds[r.kind] ?? 0) + 1;
+    dayAgg.set(r.day, a);
+  }
+  const changeDays = [...dayAgg.keys()].sort().reverse();
+  // Which day's detail to show: the explicit ?day= (even if it had no changes → shown as 変化なし), else the
+  // newest day that actually had changes so landing from the data hub shows real detail, not a blank grid.
+  const curDay = selDay ?? changeDays[0];
+  // Detail for the selected day — all areas by default, narrowed when an area cell was tapped.
+  const detail = curDay
+    ? rows.filter((r) => r.day === curDay && (!selArea || pathArea(r.path) === selArea))
         .sort((a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev] || a.path.localeCompare(b.path))
     : [];
   const pick: PickRow[] = detail.map((d, i) => ({
@@ -195,6 +206,7 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
           <span className="text-xs text-muted">{hrow.kind === 'pull' ? 'プル型' : 'エージェント'}</span>
           <span className="text-xs text-muted">監視 {Number(hrow.files).toLocaleString()} ファイル</span>
           <span className="text-xs text-muted">基点 {hrow.baseline_at ? iso(hrow.baseline_at) : '-'}</span>
+          <span className="text-xs text-muted">最終収集 {hrow.last_collect ? `${iso(hrow.last_collect)}（${ago(hrow.last_collect)}）` : '-'}</span>
           {Number(hrow.unacked) > 0 && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">未確認重大 {hrow.unacked}</span>}
           {live.length > 0 && <span className="text-xs text-amber-600 dark:text-amber-400">本日の未確定差分 {live.length}件（基点以降）</span>}
         </div>
@@ -204,22 +216,45 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
         </div>
       </Card>
 
+      <Card title="日別の変化（新しい順）">
+        {changeDays.length === 0 ? (
+          <p className="text-sm text-muted">✅ 直近{range}日、記録された日次のファイル変化はありません。{hrow.last_collect && new Date(hrow.last_collect).getTime() < Date.now() - range * 86400_000 ? `（最終収集 ${iso(hrow.last_collect)}・以降は未収集）` : ''}</p>
+        ) : (
+          <ul className="divide-y divide-line text-sm">
+            {changeDays.map((d) => {
+              const a = dayAgg.get(d)!;
+              const on = d === curDay;
+              return (
+                <li key={d} className={`flex flex-wrap items-center gap-2 py-1.5 ${on ? 'rounded bg-[color:var(--soft)] px-1' : ''}`}>
+                  <Link href={`/integrity?host=${hostId}&range=${range}&day=${d}`} scroll={false} className={`font-mono text-xs ${on ? 'font-semibold text-accent' : 'text-accent'}`}>{d}</Link>
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[a.worst]}`}>{SEV_LABEL[a.worst]}</span>
+                  <span className="text-xs text-muted">{a.n}件</span>
+                  <span className="text-[11px] text-muted">{(['added', 'changed', 'removed'] as const).filter((k) => a.kinds[k]).map((k) => `${KIND_LABEL[k]}${a.kinds[k]}`).join('・')}</span>
+                  {maintDays.has(d) && <span className="text-[11px] text-emerald-600 dark:text-emerald-400">⚙ 更新/再起動あり</span>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+
       <Card title={`領域×日ヒートマップ（直近${range}日）`}>
         {rows.length === 0
           ? <p className="text-sm text-green-600">✅ 直近{range}日、このホストで記録された日次のファイル変化はありません。</p>
           : (<>
-              <p className="mb-2 text-xs text-muted">行＝パス領域（認証情報・永続化などの機微な領域は分離）、列＝日。セルをタップするとその日・その領域の差分を調査できます。</p>
-              <FileHeatmap host={hostId} range={range} areas={areas} days={days} cells={cells} maintDays={maintDays} sel={{ day: selDay, area: selArea }} />
+              <p className="mb-2 text-xs text-muted">行＝パス領域（認証情報・永続化などの機微な領域は分離）、列＝日。<b>日（列見出し）をタップするとその日の全差分</b>、セルをタップするとその日・その領域の差分を表示します。</p>
+              <FileHeatmap host={hostId} range={range} areas={areas} days={days} cells={cells} maintDays={maintDays} sel={{ day: curDay, area: selArea }} />
             </>)}
       </Card>
 
-      {selDay && selArea && (
-        <Card title={`${selDay} ・ ${selArea} の変化（${detail.length}件）`}>
-          {detail.length === 0 ? <p className="text-sm text-muted">この日・領域の変化はありません。</p> : (<>
+      {curDay && (
+        <Card title={`${curDay}${selArea ? ` ・ ${selArea}` : ' ・ 全領域'} の変化（${detail.length}件）`}>
+          {detail.length === 0 ? <p className="text-sm text-muted">この日{selArea ? '・領域' : ''}の変化はありません。</p> : (<>
             <p className="mb-2 text-xs">
               <span className="text-muted">この日の更新相関：</span>
-              <span className={/確定|候補/.test(maintLabel(selDay)) ? 'font-medium text-emerald-600 dark:text-emerald-400' : 'font-medium text-amber-600 dark:text-amber-400'}>{maintLabel(selDay)}</span>
+              <span className={/確定|候補/.test(maintLabel(curDay)) ? 'font-medium text-emerald-600 dark:text-emerald-400' : 'font-medium text-amber-600 dark:text-amber-400'}>{maintLabel(curDay)}</span>
               <span className="text-muted">（最終判断はホスト側 rpm -V / dnf history 等で。下のプロンプトが手順化します）</span>
+              {selArea && <Link href={`/integrity?host=${hostId}&range=${range}&day=${curDay}`} scroll={false} className="ml-2 text-accent">全領域を表示</Link>}
             </p>
             <ul className="mb-3 divide-y divide-line text-sm">
               {detail.map((d, i) => (

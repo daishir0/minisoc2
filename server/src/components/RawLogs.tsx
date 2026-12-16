@@ -24,6 +24,7 @@ interface Ctx { hosts: Record<string, string>; ruleTitles: Record<string, string
 export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; vhosts: string[]; retentionDays: number; initialHost?: string }) {
   const [filter, setFilter] = useState<LogFilter>({});
   const [lines, setLines] = useState<Line[] | null>(null);
+  const [meta, setMeta] = useState<{ fellBack: boolean; latest: string | null }>({ fellBack: false, latest: null });
   const [loading, setLoading] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
   const ctx: Ctx = { hosts, ruleTitles };
@@ -55,8 +56,8 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost 
     for (const [k, v] of Object.entries(filter)) if (v) u.set(k, v);
     fetch('/api/logs?' + u.toString())
       .then((r) => r.ok ? r.json() : { lines: [] })
-      .then((d) => { if (id === reqId.current) setLines(d.lines ?? []); })
-      .catch(() => { if (id === reqId.current) setLines([]); })
+      .then((d) => { if (id === reqId.current) { setLines(d.lines ?? []); setMeta({ fellBack: !!d.fellBack, latest: d.latest ?? null }); } })
+      .catch(() => { if (id === reqId.current) { setLines([]); setMeta({ fellBack: false, latest: null }); } })
       .finally(() => { if (id === reqId.current) setLoading(false); });
   }, [filter]);
 
@@ -122,6 +123,11 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost 
         </div>
       )}
 
+      {meta.fellBack && lines && lines.length > 0 && (
+        <div className="mb-3 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          直近{Number(hours) < 24 ? `${hours}時間` : `${Number(hours) / 24}日`}に新しいログはありませんでした。<b>最後に取り込んだ分</b>を新しい順に表示しています{meta.latest ? `（最終取り込み ${new Date(meta.latest).toLocaleString('ja-JP')}）` : ''}。期間を広げる／「日付」で絞ると狙った範囲を表示できます。
+        </div>
+      )}
       {lines === null ? (
         <p className="text-sm text-muted">読み込み中…</p>
       ) : lines.length === 0 ? (
