@@ -78,7 +78,7 @@ function buildScript(t: PullTarget, aideCap: number = AIDE_FILE_MAX_DEFAULT): st
     ? `if stat -f '%z' . >/dev/null 2>&1; then ${findBase} -print 2>/dev/null | tr '\\n' '\\0' | xargs -0 stat -f '%z %m %N' 2>/dev/null; else ${findBase} -print 2>/dev/null | tr '\\n' '\\0' | xargs -0 stat -c '%s %Y %n' 2>/dev/null; fi`
     : 'true';
   // SHA only the server-side code/config subset (bounded by aideCap), batched for speed.
-  const CODE = ['*.php', '*.phtml', '*.phar', '.htaccess', '*.conf', '*.config', '*.ini', '*.sh', '*.bash', '*.py', '*.pl', '*.cgi', '*.rb', '*.sql']
+  const CODE = ['*.php', '*.phtml', '*.phar', '.htaccess', '*.conf', '*.config', '*.ini', '*.cnf', '*.sh', '*.bash', '*.py', '*.pl', '*.cgi', '*.rb', '*.sql', '*.so', '*.key', '*.pem', '*.crt']
     .map((n) => `-name ${q1(n)}`).join(' -o ');
   const shaSubset = aidePaths.length
     ? `${findBase} \\( ${CODE} \\) -print 2>/dev/null | head -n ${aideCap} | _shabatch`

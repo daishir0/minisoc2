@@ -1,7 +1,8 @@
-// AIDE-style file-integrity scan. Walks the configured paths read-only, hashes each regular file
-// (sha256) and reports path/hash/size/mtime. The server keeps the baseline and detects changes, so
-// the host stores nothing authoritative and is never written to. A local cache avoids re-hashing
-// files whose size and mtime are unchanged since the previous run, keeping hourly runs cheap.
+// File-integrity scan. Walks the configured paths read-only and reports path/size/mtime for every file,
+// plus a sha256 for the security-relevant subset (code/config/executables/keys). The server detects a
+// change by SHA when present, else by size+mtime — the same rule as pull-type hosts, so both kinds of
+// host behave identically (size+mtime is the cheap, full-coverage signal; SHA hardens the files that
+// matter). A local cache avoids re-hashing files whose size+mtime are unchanged, keeping runs cheap.
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +19,17 @@ const MAX_FILE_BYTES = 500 * 1024 * 1024; // files larger than this are tracked 
 const MAX_MS = 600_000; // 10 min cap (mostly only the first, uncached scan approaches this)
 
 type CacheEntry = { s: number; m: number; h: string };
+
+// Security-relevant files are content-hashed (SHA); everything else is tracked by size+mtime only.
+// Matches the pull-type subset (code/config by extension) and adds what a local agent can see: the
+// executable bit (system binaries/scripts have no extension) and sensitive config/secret paths & names.
+const CODE_EXT = /\.(php|phtml|phar|conf|config|ini|cnf|sh|bash|zsh|py|pl|cgi|rb|sql|so|service|socket|timer|rules|key|pem|crt)$/i;
+const SENS_NAME = /(?:^|\/)(?:authorized_keys|known_hosts|sudoers|crontab|shadow|passwd|group|id_[a-z0-9]+|\.htaccess)$/;
+const SENS_DIR = /\/(?:bin|sbin|lib|lib64|libexec|etc|boot|sudoers\.d|cron\.d|cron\.daily|cron\.hourly|systemd)\//;
+function shouldHash(full: string, mode: number): boolean {
+  if (CODE_EXT.test(full) || SENS_NAME.test(full) || SENS_DIR.test(full)) return true;
+  return (mode & 0o111) !== 0; // executable bit → binary/script
+}
 
 function loadCache(): Record<string, CacheEntry> {
   try {
@@ -132,16 +144,18 @@ export function fileIntegrity(cfg: AgentConfig, errors: CollectError[]): { files
       }
       const size = st.size;
       const mtime = Math.round(st.mtimeMs);
-      const cached = cache[full];
-      let hash: string;
-      if (cached && cached.s === size && cached.m === mtime) {
-        hash = cached.h;
-      } else {
-        try {
-          hash = sha256File(full, size);
-          bytes += size;
-        } catch {
-          continue; // unreadable file (e.g. not root): skipped
+      let hash = '';
+      if (shouldHash(full, st.mode)) {
+        const cached = cache[full];
+        if (cached && cached.s === size && cached.m === mtime && cached.h) {
+          hash = cached.h;
+        } else {
+          try {
+            hash = sha256File(full, size);
+            bytes += size;
+          } catch {
+            continue; // unreadable file (e.g. not root): skipped
+          }
         }
       }
       next[full] = { s: size, m: mtime, h: hash };
@@ -155,7 +169,7 @@ export function fileIntegrity(cfg: AgentConfig, errors: CollectError[]): { files
       const st = statSync(r);
       if (st.isDirectory()) walk(r);
       else if (st.isFile()) {
-        const hash = sha256File(r, st.size);
+        const hash = shouldHash(r, st.mode) ? sha256File(r, st.size) : '';
         next[r] = { s: st.size, m: Math.round(st.mtimeMs), h: hash };
         out.push({ p: r, h: hash, s: st.size, m: Math.round(st.mtimeMs) });
       }
