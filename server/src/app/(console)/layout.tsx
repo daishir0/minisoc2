@@ -27,6 +27,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
               <div className="px-1 pb-2"><MaskToggle /></div>
               <div className="my-1 border-t border-line" />
               <Link href="/settings" className="block rounded px-3 py-2 text-sm hover:bg-bg">設定</Link>
+              <Link href="/feeds" className="block rounded px-3 py-2 text-sm hover:bg-bg">取り込みデータ（マスタ）</Link>
               <Link href="/enroll" className="block rounded px-3 py-2 text-sm hover:bg-bg">ホスト追加・エージェント</Link>
               <div className="my-1 border-t border-line" />
               <div className="truncate px-3 py-1 text-xs text-muted"><Masked kind="email">{user.email}</Masked></div>
