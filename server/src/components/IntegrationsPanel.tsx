@@ -7,6 +7,17 @@ import { useState } from 'react';
 // 入力した値はその場で「検証」できる（保存前でも可）。
 const KEYS = ['wordfence', 'wpscan', 'nvd', 'github'] as const;
 type K = typeof KEYS[number];
+// Two groups so it's obvious which key actually unlocks a capability vs. which is purely optional.
+const GROUPS: { title: string; note: string; keys: K[] }[] = [
+  { title: 'WordPress の脆弱性判定', note: 'WordPress サイトを判定するためのキー。Wordfence を入れると判定が有効になります（未設定だと WordPress は棚卸しのみ）。', keys: ['wordfence', 'wpscan'] },
+  { title: '任意（未設定でも問題なし）', note: '設定しなくても通常どおり動作します。外部API のレート制限を緩めて取得を速くするだけの補助キーです。', keys: ['nvd', 'github'] },
+];
+const TAG: Record<K, { label: string; cls: string }> = {
+  wordfence: { label: '要キーで有効化', cls: 'bg-amber-500 text-black' },
+  wpscan: { label: '任意（詳細強化）', cls: 'bg-bg text-muted border border-line' },
+  nvd: { label: '任意', cls: 'bg-bg text-muted border border-line' },
+  github: { label: '任意', cls: 'bg-bg text-muted border border-line' },
+};
 const INFO: Record<K, { title: string; hint: string; ph: string }> = {
   wordfence: { title: 'Wordfence Intelligence（WordPress 判定）', hint: 'WordPress のコア／プラグイン／テーマの脆弱性判定に使います。無料（個人・商用可）ですが登録が必要：wordfence.com でアカウント作成 → Integrations で API キーを発行。未設定だと WordPress は「棚卸しのみ（判定なし）」になります。', ph: 'Wordfence API キー' },
   wpscan: { title: 'WPScan（WordPress 詳細強化・任意）', hint: '任意。WordPress プラグイン/テーマの判定を補強します（Wordfence に無い項目・詳細）。無料枠は1日25回程度。wpscan.com でアカウント作成 → API Token を発行。未設定でも Wordfence だけで判定できます。', ph: 'WPScan API トークン' },
@@ -45,28 +56,42 @@ export function IntegrationsPanel({ status, envNames, initialChecks }: {
     } catch { setMsg('保存に失敗しました。'); } finally { setBusy(''); }
   };
 
+  const card = (k: K) => {
+    const st = status[k];
+    const badge = st === 'ui' ? <span className="rounded bg-green-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（画面）</span>
+      : st === 'env' ? <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（環境変数 {envNames[k]}）</span>
+        : <span className="rounded bg-bg px-1.5 py-0.5 text-[11px] text-muted">未設定</span>;
+    const chk = checks[k];
+    return (
+      <div key={k} className="rounded-md border border-line p-3">
+        <div className="mb-1 flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold">{INFO[k].title}</span>
+          <span className={`rounded px-1.5 py-0.5 text-[11px] ${TAG[k].cls}`}>{TAG[k].label}</span>
+          {badge}
+        </div>
+        <p className="mb-2 text-xs text-muted">{INFO[k].hint}</p>
+        <input type="password" autoComplete="off" value={vals[k]} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))}
+          placeholder={st === 'none' ? INFO[k].ph : '変更する場合のみ入力（空欄で現状維持）'} className="input" />
+        {st === 'ui' && <label className="mt-1.5 flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={clr[k]} onChange={(e) => setClr((c) => ({ ...c, [k]: e.target.checked }))} /> このキーを削除（環境変数があればそちらに戻る）</label>}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => test(k)} disabled={busy === 'test:' + k} className="btn-ghost text-xs disabled:opacity-50">{busy === 'test:' + k ? '検証中…' : 'キーを検証'}</button>
+          {chk && <span className={`text-xs ${chk.ok ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{chk.ok ? '✅' : '⛔'} {chk.detail}<span className="ml-1 text-muted">（{new Date(chk.at).toLocaleString('ja-JP')}）</span></span>}
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="space-y-4">
-      {KEYS.map((k) => {
-        const st = status[k];
-        const badge = st === 'ui' ? <span className="rounded bg-green-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（画面）</span>
-          : st === 'env' ? <span className="rounded bg-sky-600 px-1.5 py-0.5 text-[11px] text-white">設定済み（環境変数 {envNames[k]}）</span>
-            : <span className="rounded bg-bg px-1.5 py-0.5 text-[11px] text-muted">未設定</span>;
-        const chk = checks[k];
-        return (
-          <div key={k} className="rounded-md border border-line p-3">
-            <div className="mb-1 flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">{INFO[k].title}</span>{badge}</div>
-            <p className="mb-2 text-xs text-muted">{INFO[k].hint}</p>
-            <input type="password" autoComplete="off" value={vals[k]} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))}
-              placeholder={st === 'none' ? INFO[k].ph : '変更する場合のみ入力（空欄で現状維持）'} className="input" />
-            {st === 'ui' && <label className="mt-1.5 flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={clr[k]} onChange={(e) => setClr((c) => ({ ...c, [k]: e.target.checked }))} /> このキーを削除（環境変数があればそちらに戻る）</label>}
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => test(k)} disabled={busy === 'test:' + k} className="btn-ghost text-xs disabled:opacity-50">{busy === 'test:' + k ? '検証中…' : 'キーを検証'}</button>
-              {chk && <span className={`text-xs ${chk.ok ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{chk.ok ? '✅' : '⛔'} {chk.detail}<span className="ml-1 text-muted">（{new Date(chk.at).toLocaleString('ja-JP')}）</span></span>}
-            </div>
+    <div className="space-y-5">
+      {GROUPS.map((g) => (
+        <div key={g.title} className="space-y-2">
+          <div className="border-l-2 border-accent pl-2">
+            <h3 className="text-sm font-semibold">{g.title}</h3>
+            <p className="text-xs text-muted">{g.note}</p>
           </div>
-        );
-      })}
+          {g.keys.map(card)}
+        </div>
+      ))}
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={save} disabled={busy === 'save'} className="btn disabled:opacity-50">{busy === 'save' ? '保存中…' : '保存'}</button>
         {msg && <span className="text-sm text-green-600">{msg}</span>}
