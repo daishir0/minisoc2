@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { randomUUID } from 'node:crypto';
 import { disableTotp, enableTotp, getTotp, requireUser, startTotpSecret, addUser as authAddUser, deleteUser as authDeleteUser, resetUserPassword as authResetPw, changeUserEmail as authChangeEmail, countUsers } from '@/lib/auth';
-import { deletePasskey as authDeletePasskey } from '@/lib/webauthn';
+import { deletePasskey as authDeletePasskey, renamePasskey as authRenamePasskey } from '@/lib/webauthn';
 import { verifyTotp } from '@/lib/totp';
 import { pollPull, safePath } from '@/lib/pullssh';
 import { recordEvent } from '@/lib/events';
@@ -768,6 +768,15 @@ export async function deletePasskeyAction(fd: FormData): Promise<void> {
   await authDeletePasskey(u.id, id);
   await opsEvent(`パスキーを削除：id=${id}`);
   revalidatePath('/settings');
+}
+
+export async function renamePasskeyAction(fd: FormData): Promise<void> {
+  const u = await requireUser();
+  const id = Number(fd.get('id'));
+  if (!Number.isInteger(id)) return;
+  await authRenamePasskey(u.id, id, String(fd.get('name') ?? ''));
+  await opsEvent(`パスキー名を変更：id=${id}`);
+  redirect('/settings?tab=account');
 }
 
 export async function saveTask(fd: FormData): Promise<void> {

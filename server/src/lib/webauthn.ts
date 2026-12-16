@@ -36,6 +36,9 @@ export async function hasPasskeys(userId: number): Promise<boolean> {
 export async function deletePasskey(userId: number, id: number): Promise<void> {
   await q('DELETE FROM webauthn_credentials WHERE id=$1 AND user_id=$2', [id, userId]);
 }
+export async function renamePasskey(userId: number, id: number, name: string): Promise<void> {
+  await q('UPDATE webauthn_credentials SET device_name=$3 WHERE id=$1 AND user_id=$2', [id, userId, (name || '').trim().slice(0, 64) || 'パスキー']);
+}
 
 export async function passkeyRegOptions(userId: number, email: string): Promise<PublicKeyCredentialCreationOptionsJSON> {
   const { rpID, rpName } = rpInfo();

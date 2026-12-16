@@ -9,7 +9,7 @@ import { getMail, getPolicy, getSetting, integrationStatus, INTEGRATION_ENV, typ
 import type { KeyCheck } from '@/lib/integrations';
 import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
-import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction } from '../actions';
+import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, renamePasskeyAction } from '../actions';
 import { IntegrationsPanel } from '@/components/IntegrationsPanel';
 import { listPasskeys } from '@/lib/webauthn';
 import { PasskeyManager } from '@/components/PasskeyManager';
@@ -233,7 +233,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <ul className="mb-3 divide-y divide-line">
             {passkeys.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-                <span className="font-medium">🔑 {p.device_name || 'パスキー'}</span>
+                <span className="font-medium">🔑</span>
+                <form action={renamePasskeyAction} className="flex items-center gap-1">
+                  <input type="hidden" name="id" value={p.id} />
+                  <input name="name" defaultValue={p.device_name || 'パスキー'} className="input h-7 w-40 text-xs" aria-label="パスキー名を変更" autoComplete="off" />
+                  <button className="btn-ghost text-xs">名前を変更</button>
+                </form>
                 <span className="text-xs text-muted">登録 {new Date(p.created_at).toLocaleDateString('ja-JP')}{p.last_used_at ? `・最終 ${new Date(p.last_used_at).toLocaleDateString('ja-JP')}` : '・未使用'}</span>
                 <form action={deletePasskeyAction} className="ml-auto">
                   <input type="hidden" name="id" value={p.id} />
