@@ -57,20 +57,22 @@ export default async function IntegrityPage({ searchParams }: { searchParams: Pr
       <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
       <AlertFocus hostId={hostOk} kinds={['state', 'scan', 'baseline']} focus={sp.focus} label="この通知の事象（ファイル改ざん・収集カバレッジ）" />
 
-      <Card
-        title={`要確認の重大なファイル変化・未確認 ${impRows.length}件`}
-        right={impRows.length > 0 ? (<form action={ackFileChange}><input type="hidden" name="all" value="1" /><button className="text-xs text-accent">すべて確認済み</button></form>) : undefined}
-      >
-        {impRows.length === 0 ? (
-          <p className="text-sm text-green-600">✅ 直近{FILE_WINDOW}日に、未確認の<b>重大</b>なファイル変化（SSH鍵・sudoers・passwd/shadow など）はありません。</p>
-        ) : (
+      {hostOk ? await HostView(hostOk, range, sp.day, sp.area) : await FleetView(hostsAll)}
+
+      {/* Cross-host safety net: unacked CRITICAL file changes anywhere. Hidden entirely at 0 (no empty frame);
+          when a host is selected it sits below that host's heatmap, which is the primary view. */}
+      {impRows.length > 0 && (
+        <Card
+          title={`要確認の重大なファイル変化・未確認 ${impRows.length}件`}
+          right={<form action={ackFileChange}><input type="hidden" name="all" value="1" /><button className="text-xs text-accent">すべて確認済み</button></form>}
+        >
           <ul className="divide-y divide-line text-sm">
             {impRows.map((d, i) => (
               <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
                 <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev]}`}>{SEV_LABEL[d.sev]}</span>
                 <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
                 <span className="whitespace-nowrap text-[11px] text-muted">{d.day}</span>
-                <Link href={`/integrity?host=${d.host_id}&range=${range}&day=${d.day}&area=${encodeURIComponent(pathArea(d.path))}`} className="text-xs text-accent"><Masked kind="host">{d.host}</Masked></Link>
+                <Link href={`/integrity?host=${d.host_id}&range=${range}&day=${d.day}&area=${encodeURIComponent(pathArea(d.path))}`} scroll={false} className="text-xs text-accent"><Masked kind="host">{d.host}</Masked></Link>
                 <span className="min-w-0 flex-1 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></span>
                 <span className="whitespace-nowrap font-mono text-[11px] text-muted">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
                 <form action={ackFileChange} className="shrink-0">
@@ -80,15 +82,13 @@ export default async function IntegrityPage({ searchParams }: { searchParams: Pr
               </li>
             ))}
           </ul>
-        )}
-        {impAckedN > 0 && (
-          <p className="mt-2 flex items-center gap-2 text-xs text-muted">確認済み {impAckedN}件（直近{FILE_WINDOW}日）
-            <form action={ackFileChange}><input type="hidden" name="all" value="1" /><input type="hidden" name="undo" value="1" /><button className="text-accent">すべて戻す</button></form>
-          </p>
-        )}
-      </Card>
-
-      {hostOk ? await HostView(hostOk, range, sp.day, sp.area) : await FleetView(hostsAll)}
+          {impAckedN > 0 && (
+            <p className="mt-2 flex items-center gap-2 text-xs text-muted">確認済み {impAckedN}件（直近{FILE_WINDOW}日）
+              <form action={ackFileChange}><input type="hidden" name="all" value="1" /><input type="hidden" name="undo" value="1" /><button className="text-accent">すべて戻す</button></form>
+            </p>
+          )}
+        </Card>
+      )}
     </>
   );
 }
@@ -168,16 +168,9 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
     return '未説明（要確認）';
   };
 
-  // Day-level aggregation for the "日別の変化" list + for auto-selecting the newest day that has changes.
-  const dayAgg = new Map<string, { n: number; worst: string; kinds: Record<string, number> }>();
-  for (const r of rows) {
-    const a = dayAgg.get(r.day) ?? { n: 0, worst: 'low', kinds: {} };
-    a.n++; if (SEV_RANK[r.sev] < SEV_RANK[a.worst]) a.worst = r.sev; a.kinds[r.kind] = (a.kinds[r.kind] ?? 0) + 1;
-    dayAgg.set(r.day, a);
-  }
-  const changeDays = [...dayAgg.keys()].sort().reverse();
   // Which day's detail to show: the explicit ?day= (even if it had no changes → shown as 変化なし), else the
   // newest day that actually had changes so landing from the data hub shows real detail, not a blank grid.
+  const changeDays = [...new Set(rows.map((r) => r.day))].sort().reverse();
   const curDay = selDay ?? changeDays[0];
   // Detail for the selected day — all areas by default, narrowed when an area cell was tapped.
   const detail = curDay
@@ -198,51 +191,30 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
      FROM host_file_baseline b FULL OUTER JOIN host_file_snap s ON s.host_id=b.host_id AND s.path=b.path
      WHERE COALESCE(b.host_id, s.host_id)=$1 AND b.sha IS DISTINCT FROM s.sha LIMIT 500`, [hostId]);
 
+  const stale = hrow.last_collect && new Date(hrow.last_collect).getTime() < Date.now() - range * 86400_000;
   return (
     <>
-      <Card title="対象ホスト（ファイル改ざん）">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <span className="font-medium"><Masked kind="host">{name}</Masked></span>
-          <span className="text-xs text-muted">{hrow.kind === 'pull' ? 'プル型' : 'エージェント'}</span>
-          <span className="text-xs text-muted">監視 {Number(hrow.files).toLocaleString()} ファイル</span>
-          <span className="text-xs text-muted">基点 {hrow.baseline_at ? iso(hrow.baseline_at) : '-'}</span>
-          <span className="text-xs text-muted">最終収集 {hrow.last_collect ? `${iso(hrow.last_collect)}（${ago(hrow.last_collect)}）` : '-'}</span>
+      <Card
+        title={`領域×日ヒートマップ（直近${range}日）`}
+        right={
+          <div className="flex items-center gap-1.5 text-xs">
+            {[30, 60, 90].map((r) => <Link key={r} href={`/integrity?host=${hostId}&range=${r}${selDay ? `&day=${selDay}` : ''}${selArea ? `&area=${encodeURIComponent(selArea)}` : ''}`} scroll={false} className={`rounded-full border px-2 py-0.5 ${range === r ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{r}日</Link>)}
+          </div>
+        }
+      >
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+          <span className="font-medium text-fg"><Masked kind="host">{name}</Masked></span>
+          <span>{hrow.kind === 'pull' ? 'プル型' : 'エージェント'}</span>
+          <span>監視 {Number(hrow.files).toLocaleString()} ファイル</span>
+          <span>基点 {hrow.baseline_at ? iso(hrow.baseline_at) : '-'}</span>
+          <span>最終収集 {hrow.last_collect ? `${iso(hrow.last_collect)}（${ago(hrow.last_collect)}）` : '-'}</span>
           {Number(hrow.unacked) > 0 && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">未確認重大 {hrow.unacked}</span>}
-          {live.length > 0 && <span className="text-xs text-amber-600 dark:text-amber-400">本日の未確定差分 {live.length}件（基点以降）</span>}
+          {live.length > 0 && <span className="text-amber-600 dark:text-amber-400">本日の未確定差分 {live.length}件（基点以降）</span>}
         </div>
-        <div className="mt-2 flex items-center gap-2 text-xs">
-          <span className="text-muted">期間</span>
-          {[30, 60, 90].map((r) => <Link key={r} href={`/integrity?host=${hostId}&range=${r}${selDay ? `&day=${selDay}` : ''}${selArea ? `&area=${encodeURIComponent(selArea)}` : ''}`} scroll={false} className={`rounded-full border px-2 py-0.5 ${range === r ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{r}日</Link>)}
-        </div>
-      </Card>
-
-      <Card title="日別の変化（新しい順）">
-        {changeDays.length === 0 ? (
-          <p className="text-sm text-muted">✅ 直近{range}日、記録された日次のファイル変化はありません。{hrow.last_collect && new Date(hrow.last_collect).getTime() < Date.now() - range * 86400_000 ? `（最終収集 ${iso(hrow.last_collect)}・以降は未収集）` : ''}</p>
-        ) : (
-          <ul className="divide-y divide-line text-sm">
-            {changeDays.map((d) => {
-              const a = dayAgg.get(d)!;
-              const on = d === curDay;
-              return (
-                <li key={d} className={`flex flex-wrap items-center gap-2 py-1.5 ${on ? 'rounded bg-[color:var(--soft)] px-1' : ''}`}>
-                  <Link href={`/integrity?host=${hostId}&range=${range}&day=${d}`} scroll={false} className={`font-mono text-xs ${on ? 'font-semibold text-accent' : 'text-accent'}`}>{d}</Link>
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[a.worst]}`}>{SEV_LABEL[a.worst]}</span>
-                  <span className="text-xs text-muted">{a.n}件</span>
-                  <span className="text-[11px] text-muted">{(['added', 'changed', 'removed'] as const).filter((k) => a.kinds[k]).map((k) => `${KIND_LABEL[k]}${a.kinds[k]}`).join('・')}</span>
-                  {maintDays.has(d) && <span className="text-[11px] text-emerald-600 dark:text-emerald-400">⚙ 更新/再起動あり</span>}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
-
-      <Card title={`領域×日ヒートマップ（直近${range}日）`}>
         {rows.length === 0
-          ? <p className="text-sm text-green-600">✅ 直近{range}日、このホストで記録された日次のファイル変化はありません。</p>
+          ? <p className="text-sm text-green-600">✅ 直近{range}日、このホストで記録された日次のファイル変化はありません。{stale ? `（最終収集 ${iso(hrow.last_collect!)}・以降は未収集）` : ''}</p>
           : (<>
-              <p className="mb-2 text-xs text-muted">行＝パス領域（認証情報・永続化などの機微な領域は分離）、列＝日。<b>日（列見出し）をタップするとその日の全差分</b>、セルをタップするとその日・その領域の差分を表示します。</p>
+              <p className="mb-2 text-xs text-muted">行＝パス領域（認証情報・永続化などの機微な領域は分離）、列＝日。<b>日（列見出し）をタップするとその日の全差分</b>、セルをタップするとその日・その領域の差分を下に表示します。</p>
               <FileHeatmap host={hostId} range={range} areas={areas} days={days} cells={cells} maintDays={maintDays} sel={{ day: curDay, area: selArea }} />
             </>)}
       </Card>
