@@ -156,7 +156,8 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
           </span>
         )}
         {h.disabled && <span className="rounded bg-slate-500 px-2 py-0.5 text-xs text-white">無効</span>}
-        <Link className="btn-ghost ml-auto" href={`/hosts/${h.id}/history`}>✅ 対処の記録{fixedN ? `（${fixedN}）` : ''}</Link>
+        <Link className="btn-ghost ml-auto" href={`/hosts/${h.id}/data`}>📦 このホストの全データ</Link>
+        <Link className="btn-ghost" href={`/hosts/${h.id}/history`}>✅ 対処の記録{fixedN ? `（${fixedN}）` : ''}</Link>
         <Link className="btn-ghost" href={`/findings?host=${h.id}`}>未対応の脆弱性</Link>
       </div>
       {h.kind === 'pull' && (
