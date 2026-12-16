@@ -36,12 +36,20 @@ export function IntegrationsPanel({ status, envNames, initialChecks }: {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
 
+  // Validate the key; on success, persist it immediately (validate == save) so there is no "検証は通ったのに
+  // 未設定" state. When the field is empty (re-checking the already-stored/env key) it only validates.
   const test = async (k: K) => {
     setBusy('test:' + k); setMsg('');
     try {
       const r = await fetch('/api/integrations/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: k, key: vals[k] || undefined }) });
       const j = await r.json();
-      setChecks((c) => ({ ...c, [k]: r.ok ? j : { ok: false, detail: j.error || '検証に失敗しました', at: new Date().toISOString() } }));
+      const chk = r.ok ? j : { ok: false, detail: j.error || '検証に失敗しました', at: new Date().toISOString() };
+      setChecks((c) => ({ ...c, [k]: chk }));
+      if (chk.ok && vals[k].trim()) {
+        const s = await fetch('/api/integrations/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ set: { [k]: vals[k].trim() }, clear: [] }) });
+        if (s.ok) { setMsg('検証に成功し、保存しました。'); setTimeout(() => window.location.reload(), 800); }
+        else setMsg('検証は成功しましたが保存に失敗しました。');
+      }
     } catch (e) {
       setChecks((c) => ({ ...c, [k]: { ok: false, detail: `通信エラー：${(e as Error)?.message || ''}`, at: new Date().toISOString() } }));
     } finally { setBusy(''); }
@@ -74,7 +82,7 @@ export function IntegrationsPanel({ status, envNames, initialChecks }: {
           placeholder={st === 'none' ? INFO[k].ph : '変更する場合のみ入力（空欄で現状維持）'} className="input" />
         {st === 'ui' && <label className="mt-1.5 flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={clr[k]} onChange={(e) => setClr((c) => ({ ...c, [k]: e.target.checked }))} /> このキーを削除（環境変数があればそちらに戻る）</label>}
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => test(k)} disabled={busy === 'test:' + k} className="btn-ghost text-xs disabled:opacity-50">{busy === 'test:' + k ? '検証中…' : 'キーを検証'}</button>
+          <button type="button" onClick={() => test(k)} disabled={busy === 'test:' + k} className="btn text-xs disabled:opacity-50">{busy === 'test:' + k ? '検証中…' : '検証して保存'}</button>
           {chk && <span className={`text-xs ${chk.ok ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{chk.ok ? '✅' : '⛔'} {chk.detail}<span className="ml-1 text-muted">（{new Date(chk.at).toLocaleString('ja-JP')}）</span></span>}
         </div>
       </div>
@@ -93,9 +101,9 @@ export function IntegrationsPanel({ status, envNames, initialChecks }: {
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={save} disabled={busy === 'save'} className="btn disabled:opacity-50">{busy === 'save' ? '保存中…' : '保存'}</button>
+        <button type="button" onClick={save} disabled={busy === 'save'} className="btn-ghost disabled:opacity-50">{busy === 'save' ? '保存中…' : '削除/検証なしで保存'}</button>
         {msg && <span className="text-sm text-green-600">{msg}</span>}
-        <span className="text-xs text-muted">※ 入力してすぐ「キーを検証」で確認できます（保存は別途）。</span>
+        <span className="text-xs text-muted">※ キー欄に入力して「検証して保存」すると、有効なら自動保存します。削除や検証を省いた保存はこちら。</span>
       </div>
     </div>
   );
