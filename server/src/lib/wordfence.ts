@@ -4,7 +4,7 @@
 import { q, tx } from './db';
 import { markFeed } from './feeds';
 import { compareVersions } from './version';
-import { integrationKey } from './settings';
+import { integrationKey, getSetting, setSetting } from './settings';
 import type { Severity } from './severity';
 
 // Wordfence Intelligence v3 production feed. Free for personal & commercial use, but now requires a free
@@ -35,9 +35,17 @@ interface WfEntry { id?: string; title?: string; description?: string; cve?: str
 
 type Row = [string, string, string, string, string, boolean, string, boolean, string, string, number | null, string, string];
 
+// The production feed is a large full download and Wordfence rate-limits it hard, so this must run rarely.
+// Throttle by ATTEMPT time (not just success): after a success wait 24h, after a failure (e.g. 429) still
+// back off — otherwise the 10-min feeds() loop would re-pull on every failure and trip the rate limit.
+const SUCCESS_H = 24, FAIL_H = 6;
 export async function syncWordfence(): Promise<number> {
   const key = await integrationKey('wordfence');
   if (!key) return 0; // not configured: WordPress plugins/themes stay inventory-only (no feed, no failing-feed alert)
+  const run = await getSetting<{ at: number; ok: boolean }>('wordfence_run', { at: 0, ok: false });
+  const ageH = (Date.now() - (run.at || 0)) / 3600_000;
+  if (run.at && (run.ok ? ageH < SUCCESS_H : ageH < FAIL_H)) return 0; // throttled — do not hit the feed yet
+  await setSetting('wordfence_run', { at: Date.now(), ok: false }); // record the attempt BEFORE fetching
   try {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 120_000);
@@ -93,9 +101,11 @@ export async function syncWordfence(): Promise<number> {
         );
       }
     });
+    await setSetting('wordfence_run', { at: Date.now(), ok: true }); // success → 24h cooldown
     await markFeed('wordfence', true, { count: rows.length });
     return rows.length;
   } catch (e) {
+    // leave wordfence_run.ok=false (attempt time already stored) → FAIL_H back-off, not a 10-min retry loop
     await markFeed('wordfence', false, { error: e instanceof Error ? e.message : String(e) });
     throw e;
   }

@@ -60,18 +60,19 @@ async function feeds() {
       log(`kev sync failed: ${errMsg(e)}`);
     }
   }
-  // WordPress vulnerability feed (Wordfence free; optional WPScan enrichment). Daily, like KEV.
-  const wf = await q1<{ last_success: Date | null }>("SELECT last_success FROM feed_status WHERE name='wordfence'");
-  if (!wf?.last_success || Date.now() - wf.last_success.getTime() > 24 * 3600_000) {
-    try {
-      const n = await syncWordfence();
+  // WordPress vulnerability feed (Wordfence; optional WPScan enrichment). syncWordfence self-throttles by
+  // attempt time (24h on success, back-off on failure) so this 10-min loop never re-pulls the rate-limited
+  // feed. Only re-match + enrich when it actually pulled fresh rows.
+  try {
+    const n = await syncWordfence();
+    if (n > 0) {
       log(`wordfence synced: ${n} rows`);
       const we = await syncWpscanEnrich();
       if (we) log(`wpscan enriched: ${we} rows`);
       await q("UPDATE hosts SET needs_match=true WHERE NOT disabled AND baseline_done AND EXISTS(SELECT 1 FROM host_packages p WHERE p.host_id=hosts.id AND p.ecosystem LIKE 'WordPress%')");
-    } catch (e) {
-      log(`wordfence sync failed: ${errMsg(e)}`);
     }
+  } catch (e) {
+    log(`wordfence sync failed: ${errMsg(e)}`);
   }
   // Stale feeds silently produce false negatives (the Trivy DB lesson), so they are alerts — but the
   // threshold must match each feed's own cadence. Sigma rules are synced weekly, so 48h is a false
