@@ -80,8 +80,9 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
   const wideRow = await cnt("source='os-advisory' AND pkg ~ '^(kernel|glibc|openssl|systemd|zlib|sudo|openssh)'", []);
   const total = await q1<{ n: string }>("SELECT count(*) AS n FROM findings WHERE host_id=$1 AND status='open' AND $2 = ANY(systems)", [s.host_id, s.root]);
   // open findings of this project + the host address, for the Claude Code remediation prompt picker
-  const picks = await q<{ id: string; vuln_id: string; pkg: string; version: string; fixed: string; severity: string; kev: boolean; eco: string; os_status: string | null; os_fixed: string | null; summary: string | null }>(
+  const picks = await q<{ id: string; vuln_id: string; pkg: string; version: string; fixed: string; severity: string; kev: boolean; eco: string; cve_alias: string | null; os_status: string | null; os_fixed: string | null; summary: string | null }>(
     `SELECT f.id, f.vuln_id, f.pkg, f.ecosystem AS eco, ${sysVersion} AS version, f.fixed, f.severity, f.kev, st.status AS os_status, st.fixed AS os_fixed,
+       (SELECT a FROM vulns v, unnest(v.aliases) a WHERE v.id=f.vuln_id AND a LIKE 'CVE-%' LIMIT 1) AS cve_alias,
        left(cl.data->'nvd'->>'description', 280) AS summary
      FROM findings f LEFT JOIN host_os_status st ON st.host_id=f.host_id AND st.vuln_id=f.vuln_id AND st.pkg=f.pkg
        LEFT JOIN cve_lookups cl ON cl.cve=f.vuln_id
@@ -164,7 +165,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
       )}
 
       {picks.length > 0 && (() => {
-        const pf = picks.map((f) => ({ id: String(f.id), cve: f.vuln_id, pkg: f.pkg, version: f.version, fixed: f.fixed, severity: f.severity, kev: f.kev, eco: f.eco, osStatus: (f.os_status as 'pending' | 'released' | null) ?? undefined, osFixed: f.os_fixed ?? undefined, summary: f.summary ?? undefined }));
+        const pf = picks.map((f) => ({ id: String(f.id), cve: f.vuln_id, cveAlias: f.cve_alias ?? undefined, pkg: f.pkg, version: f.version, fixed: f.fixed, severity: f.severity, kev: f.kev, eco: f.eco, osStatus: (f.os_status as 'pending' | 'released' | null) ?? undefined, osFixed: f.os_fixed ?? undefined, summary: f.summary ?? undefined }));
         const isOs = s.root === '__os__';
         const oid = isOs ? (hinfo?.os_id ?? '') : undefined;
         // Kernel vs the rest differ in runbook (reboot vs service restart), risk and timing, so the OS

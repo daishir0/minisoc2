@@ -52,13 +52,17 @@ export function ago(d: Date | string | null | undefined): string {
   return `${Math.round(s / 86400)}日前`;
 }
 
-export function vulnLink(id: string) {
+export function vulnLink(id: string, cve?: string | null) {
   const isCve = /^CVE-/.test(id);
   const href = isCve ? `https://nvd.nist.gov/vuln/detail/${id}` : `https://osv.dev/vulnerability/${id}`;
+  // For a non-CVE id (e.g. GHSA), also surface the CVE alias when the advisory carries one, so the finding
+  // is readable and searchable by CVE. (Appears automatically once the upstream advisory assigns a CVE.)
+  const altCve = !isCve && cve && /^CVE-/.test(cve) ? cve : '';
   return (
     <span className="inline-flex items-center gap-1.5">
       <a href={href} target="_blank" rel="noreferrer" className="font-mono text-accent hover:underline">{id}</a>
       {isCve && <Link href={`/cve/${id}`} className="whitespace-nowrap rounded border border-line px-1 text-[10px] text-muted hover:text-fg" title="このCVEをminisoc2内で横断調査・プロジェクトごとに影響なし登録">🔎 横断</Link>}
+      {altCve && <><span className="text-muted">・</span><a href={`https://nvd.nist.gov/vuln/detail/${altCve}`} target="_blank" rel="noreferrer" className="font-mono text-accent hover:underline">{altCve}</a><Link href={`/cve/${altCve}`} className="whitespace-nowrap rounded border border-line px-1 text-[10px] text-muted hover:text-fg" title="このCVEをminisoc2内で横断調査・プロジェクトごとに影響なし登録">🔎 横断</Link></>}
     </span>
   );
 }

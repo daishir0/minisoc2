@@ -39,9 +39,10 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
   const rows = await q<{
     id: string; host_id: string; host: string; vuln_id: string; ecosystem: string; pkg: string; version: string; fixed: string;
     severity: string; kev: boolean; source: string; first_seen: Date; summary: string | null; suppress_reason: string | null; suppress_note: string | null; cvss: string | null;
-    epss: number | null; pub: boolean;
+    epss: number | null; pub: boolean; cve_alias: string | null;
   }>(
     `SELECT f.*, h.name AS host, (SELECT v.summary FROM vulns v WHERE v.id=f.vuln_id OR f.vuln_id = ANY(v.aliases) LIMIT 1) AS summary,
+       (SELECT a FROM vulns v, unnest(v.aliases) a WHERE v.id=f.vuln_id AND a LIKE 'CVE-%' LIMIT 1) AS cve_alias,
        (SELECT max(e.score) FROM epss e WHERE e.cve=f.vuln_id OR e.cve = ANY(SELECT unnest(v.aliases) FROM vulns v WHERE v.id=f.vuln_id)) AS epss,
        EXISTS(SELECT 1 FROM systems s WHERE s.host_id=f.host_id AND s.root = ANY(f.systems) AND s.exposure='public') AS pub
      FROM findings f JOIN hosts h ON h.id=f.host_id WHERE ${whereSql}
@@ -86,7 +87,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
       <ul className="divide-y divide-line md:hidden">
         {rows.map((f) => (
           <li key={f.id} className="py-3 text-sm">
-            <div className="flex flex-wrap items-center gap-2"><Bkt f={f} /><Patch fixed={f.fixed} /><Sev s={f.severity} />{f.kev && <Kev />}{vulnLink(f.vuln_id)}{f.cvss && <span className="text-xs text-muted">CVSS {f.cvss}</span>}{f.epss != null && <span className="text-xs text-muted">{epssPct(f.epss)}</span>}{f.pub && <span className="rounded bg-red-100 px-1 text-[10px] text-red-700 dark:bg-red-950 dark:text-red-200">公開</span>}</div>
+            <div className="flex flex-wrap items-center gap-2"><Bkt f={f} /><Patch fixed={f.fixed} /><Sev s={f.severity} />{f.kev && <Kev />}{vulnLink(f.vuln_id, f.cve_alias)}{f.cvss && <span className="text-xs text-muted">CVSS {f.cvss}</span>}{f.epss != null && <span className="text-xs text-muted">{epssPct(f.epss)}</span>}{f.pub && <span className="rounded bg-red-100 px-1 text-[10px] text-red-700 dark:bg-red-950 dark:text-red-200">公開</span>}</div>
             {f.summary && <div className="mt-1 text-xs text-muted">{f.summary}</div>}
             <div className="mt-1 break-all font-mono text-xs">{f.pkg} <span className="text-muted">{f.version.slice(0, 80)}</span></div>
             {f.fixed && <div className="break-all text-xs text-muted">修正版：{f.fixed.slice(0, 80)}</div>}
@@ -120,7 +121,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
               <tr key={f.id}>
                 <td className="whitespace-nowrap"><Bkt f={f} />{f.pub && <div className="mt-0.5"><span className="rounded bg-red-100 px-1 text-[10px] text-red-700 dark:bg-red-950 dark:text-red-200">公開</span></div>}</td>
                 <td className="whitespace-nowrap"><Sev s={f.severity} /> {f.kev && <Kev />}{f.cvss && <div className="text-xs text-muted">CVSS {f.cvss}</div>}{f.epss != null && <div className="text-xs text-muted">{epssPct(f.epss)}</div>}</td>
-                <td>{vulnLink(f.vuln_id)}{f.summary && <div className="max-w-md text-xs text-muted">{f.summary}</div>}</td>
+                <td>{vulnLink(f.vuln_id, f.cve_alias)}{f.summary && <div className="max-w-md text-xs text-muted">{f.summary}</div>}</td>
                 <td><div className="font-mono text-xs">{f.pkg}</div><div className="max-w-xs truncate text-xs text-muted" title={f.version}>{f.ecosystem} {f.version}</div></td>
                 <td className="max-w-[12rem]"><Patch fixed={f.fixed} /><div className="mt-0.5 truncate font-mono text-xs text-muted" title={f.fixed}>{f.fixed || '-'}</div></td>
                 <td><Link className="text-accent" href={`/hosts/${f.host_id}`}><Masked kind="host">{f.host}</Masked></Link></td>
