@@ -1,0 +1,85 @@
+// Language-runtime posture for raw interpreters (php/python/ruby/nodejs/…) that are collected as
+// ecosystem 'runtime' (e.g. a shared-hosting PHP that is not an OS package and has no OSV entry).
+// We cannot map individual CVEs to such interpreters from free feeds, but we CAN reliably flag a host as
+// exposed when its runtime is PAST end-of-life (no security support) or BEHIND the cycle's latest release
+// (which carries the security fixes). Data comes from endoflife.date. Generic/portable.
+import { q, q1 } from './db';
+import { compareVersions } from './version';
+
+// host_packages 'runtime' name → endoflife.date product id. composer/other tools are not tracked here.
+export const RUNTIME_PRODUCTS: Record<string, string> = {
+  php: 'php', python: 'python', python3: 'python', ruby: 'ruby',
+  node: 'nodejs', nodejs: 'nodejs', go: 'go', perl: 'perl',
+};
+
+interface Cycle { cycle: string; latest?: string; eol?: string | boolean; support?: string | boolean }
+
+// Fetch endoflife.date for every runtime product currently inventoried, and cache each cycle's latest patch
+// and EOL. Called from the worker on a slow cadence.
+export async function syncRuntimeReleases(): Promise<number> {
+  const names = (await q<{ name: string }>("SELECT DISTINCT name FROM host_packages WHERE ecosystem='runtime'")).map((r) => r.name.toLowerCase());
+  const products = [...new Set(names.map((n) => RUNTIME_PRODUCTS[n]).filter(Boolean))];
+  let n = 0;
+  for (const product of products) {
+    try {
+      const res = await fetch(`https://endoflife.date/api/${product}.json`, { signal: AbortSignal.timeout(20_000), headers: { 'user-agent': 'minisoc2' } });
+      if (!res.ok) continue;
+      const cycles = (await res.json()) as Cycle[];
+      for (const c of cycles) {
+        if (!c.cycle) continue;
+        await q(
+          `INSERT INTO runtime_releases(product, cycle, latest, eol, support, fetched_at)
+           VALUES ($1,$2,$3,$4,$5, now())
+           ON CONFLICT (product, cycle) DO UPDATE SET latest=EXCLUDED.latest, eol=EXCLUDED.eol, support=EXCLUDED.support, fetched_at=now()`,
+          [product, String(c.cycle), String(c.latest ?? ''), String(c.eol ?? ''), String(c.support ?? '')],
+        );
+        n++;
+      }
+    } catch { /* leave the previous cache in place on a transient failure */ }
+  }
+  return n;
+}
+
+export type RuntimeStatus = 'eol' | 'outdated' | 'ok' | 'unknown';
+export interface RuntimePosture {
+  name: string; product: string; version: string;
+  status: RuntimeStatus; severity: 'critical' | 'high' | 'low' | 'unknown';
+  latest: string; eol: string; cycle: string;
+}
+
+const eolPassed = (eol: string): boolean => {
+  if (!eol) return false;
+  if (eol === 'true') return true;
+  if (eol === 'false') return false;
+  const d = Date.parse(eol);
+  return Number.isFinite(d) && d < Date.now();
+};
+
+// Posture of one interpreter version against the cached release cycles.
+export function posture(name: string, product: string, version: string, rows: { cycle: string; latest: string; eol: string }[]): RuntimePosture {
+  const base: RuntimePosture = { name, product, version, status: 'unknown', severity: 'unknown', latest: '', eol: '', cycle: '' };
+  const v = version.trim();
+  if (!v) return base;
+  // Match the cycle that is a prefix of the installed version (longest match first: "8.3" before "8").
+  const cyc = rows
+    .filter((r) => v === r.cycle || v.startsWith(r.cycle + '.'))
+    .sort((a, b) => b.cycle.length - a.cycle.length)[0];
+  if (!cyc) return base;
+  const out: RuntimePosture = { ...base, cycle: cyc.cycle, latest: cyc.latest, eol: cyc.eol };
+  if (eolPassed(cyc.eol)) return { ...out, status: 'eol', severity: 'critical' };
+  if (cyc.latest && compareVersions(v, cyc.latest) < 0) return { ...out, status: 'outdated', severity: 'high' };
+  return { ...out, status: 'ok', severity: 'low' };
+}
+
+// Per-host runtime posture (used by matching + the host list UI).
+export async function hostRuntimes(hostId: string): Promise<RuntimePosture[]> {
+  const pkgs = await q<{ name: string; version: string }>("SELECT name, version FROM host_packages WHERE host_id=$1 AND ecosystem='runtime' ORDER BY name", [hostId]);
+  const out: RuntimePosture[] = [];
+  for (const p of pkgs) {
+    const product = RUNTIME_PRODUCTS[p.name.toLowerCase()];
+    if (!product) continue;
+    const rows = await q<{ cycle: string; latest: string; eol: string }>('SELECT cycle, latest, eol FROM runtime_releases WHERE product=$1', [product]);
+    out.push(posture(p.name, product, p.version, rows));
+  }
+  return out;
+}

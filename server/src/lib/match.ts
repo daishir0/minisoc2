@@ -8,6 +8,7 @@ import { atLeast, cvss3Score, fromScore, normalizeLabel, sevRank, type Severity 
 import { getPolicy } from './settings';
 import { OS_SYSTEM } from './systems';
 import { detectStack, STACK_KEYS } from './systemmeta';
+import { hostRuntimes } from './runtime';
 import { compareDebian } from './version';
 import { versionInRange } from './wordfence';
 
@@ -137,7 +138,7 @@ interface Candidate {
   versions: Set<string>;
   fixed: Set<string>;
   severity: Severity;
-  source: 'osv' | 'os-advisory' | 'wordfence' | 'wpscan';
+  source: 'osv' | 'os-advisory' | 'wordfence' | 'wpscan' | 'runtime';
   systems: Set<string>;
   cvss: number | null;
 }
@@ -275,6 +276,23 @@ async function candidates(hostId: string): Promise<Map<string, Candidate>> {
         add({ vulnId: v.cve || v.id, ecosystem: p.ecosystem, pkg: p.name, version: p.version, fixed: v.fixed ? [v.fixed] : [], severity: v.severity, source: v.source === 'wpscan' ? 'wpscan' : 'wordfence', systems: p.systems ?? [], cvss: v.cvss == null ? null : Number(v.cvss) });
       }
     }
+  }
+  // Raw language runtimes (ecosystem 'runtime': php/python/… on shared hosting, not an OS package) have no
+  // OSV/distro advisory, so flag them when the interpreter is past end-of-life (no security support → no
+  // patch = 監視のみ) or behind the cycle's latest release (which carries the security fixes = パッチあり).
+  for (const r of await hostRuntimes(hostId)) {
+    if (r.status !== 'eol' && r.status !== 'outdated') continue;
+    const eol = r.status === 'eol';
+    const vid = `RUNTIME-${eol ? 'EOL' : 'UPDATE'}-${r.product}-${r.cycle}`;
+    const summary = eol
+      ? `${r.name} ${r.version} はサポート終了（EOL ${r.eol || '期限切れ'}）。セキュリティ修正が提供されないため、サポート中のメジャーへ移行が必要。`
+      : `${r.name} ${r.version} はこのサイクルの最新 ${r.latest} 未満。最新リリースのセキュリティ修正が未適用の可能性。`;
+    await q(
+      `INSERT INTO vulns(id, aliases, summary, severity, cvss, fetched_at) VALUES ($1, '{}', $2, $3, NULL, now())
+       ON CONFLICT (id) DO UPDATE SET summary=EXCLUDED.summary, severity=EXCLUDED.severity, fetched_at=now()`,
+      [vid, summary.slice(0, 500), r.severity],
+    );
+    add({ vulnId: vid, ecosystem: 'runtime', pkg: r.name, version: r.version, fixed: eol ? [] : (r.latest ? [r.latest] : []), severity: r.severity as Severity, source: 'runtime', systems: ['__os__'], cvss: null });
   }
   const running = await runningKernelVersion(hostId);
   if (running) dropKernelCvesCoveredByRunningKernel(running, out);

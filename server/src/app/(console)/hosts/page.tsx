@@ -9,6 +9,7 @@ import { TreeState } from '@/components/TreeState';
 import { ConfirmCollect } from '@/components/ConfirmCollect';
 import { StackBadge } from '@/components/StackBadge';
 import { AssetTabs } from '@/components/AssetTabs';
+import { hostRuntimes } from '@/lib/runtime';
 
 export default async function HostsPage() {
   const hosts = await q<{
@@ -35,13 +36,16 @@ export default async function HostsPage() {
   );
   const projByHost = new Map<string, typeof projects>();
   for (const p of projects) projByHost.set(p.host_id, [...(projByHost.get(p.host_id) ?? []), p]);
-  // OS (host-wide) units
-  const osRows = await q<{ host_id: string; sid: number | null; k: string; c: string; hi: string }>(
-    `SELECT f.host_id, (SELECT id FROM systems s WHERE s.host_id=f.host_id AND s.root='__os__') AS sid,
-       count(*) FILTER (WHERE kev) AS k, count(*) FILTER (WHERE NOT kev AND severity='critical') AS c,
-       count(*) FILTER (WHERE NOT kev AND severity='high') AS hi
-     FROM findings f WHERE status='open' AND '__os__' = ANY(systems) GROUP BY f.host_id`);
+  // OS (host-wide) unit — one row per host, ALWAYS present (the base layer every host has), even at 0 findings.
+  const osRows = await q<{ host_id: string; sid: number; k: string; c: string; hi: string; total: string }>(
+    `SELECT s.host_id, s.id AS sid,
+       count(f.id) FILTER (WHERE f.kev) AS k, count(f.id) FILTER (WHERE NOT f.kev AND f.severity='critical') AS c,
+       count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total
+     FROM systems s LEFT JOIN findings f ON f.host_id=s.host_id AND '__os__' = ANY(f.systems) AND f.status='open'
+     WHERE s.root='__os__' GROUP BY s.id`);
   const osByHost = new Map(osRows.map((r) => [r.host_id, r]));
+  // Language-runtime posture per host (raw php/python/… — version + EOL/behind-latest urgency).
+  const runtimeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await hostRuntimes(h.id)] as const)));
   // shared runtime envs (conda/venv) used by registered projects — each a remediation unit
   const envs = await q<{ id: number; host_id: string; name: string; root: string; k: string; c: string; hi: string; total: string }>(
     `SELECT s.id, s.host_id, s.name, s.root,
@@ -93,17 +97,32 @@ export default async function HostsPage() {
                   </span>
                 </summary>
                 <div className="border-t border-line py-2 pl-7 pr-3 text-sm">
-                  {/* host-wide units: OS + shared runtime envs, each a remediation target */}
-                  {(os && (Number(os.k) + Number(os.c) > 0)) && (
-                    <div className="mb-1 flex flex-wrap items-center gap-2 border-l-2 border-red-300 pl-3 py-1">
+                  {/* host-wide units: OS (always shown — the base layer) + shared runtime envs + raw runtimes */}
+                  {os && (() => { const n = Number(os.k) + Number(os.c) + Number(os.hi); return (
+                    <div className={`mb-1 flex flex-wrap items-center gap-2 border-l-2 ${n ? 'border-red-300' : 'border-green-300'} pl-3 py-1`}>
                       <Link href={os.sid ? `/systems/${os.sid}` : `/hosts/${h.id}`} className="font-medium text-accent">OS（ホスト全体）</Link>
                       <span className="text-xs text-muted">kernel・glibc・openssl 等</span>
                       <span className="ml-auto flex items-center gap-3 text-xs">
-                        <span className={Number(os.k) ? 'font-semibold text-red-600' : 'text-muted'}>KEV {os.k}</span>
-                        <span className={Number(os.c) ? 'font-bold text-red-600' : 'text-muted'}>緊急 {os.c}</span>
+                        {Number(os.total) === 0 ? <span className="text-green-600">対処不要</span> : <>
+                          <span className={Number(os.k) ? 'font-semibold text-red-600' : 'text-muted'}>KEV {os.k}</span>
+                          <span className={Number(os.c) ? 'font-bold text-red-600' : 'text-muted'}>緊急 {os.c}</span>
+                          <span className={Number(os.hi) ? 'text-yellow-600' : 'text-muted'}>高 {os.hi}</span>
+                        </>}
                       </span>
                     </div>
-                  )}
+                  ); })()}
+                  {/* Raw language runtimes (php/python/… on shared hosting). Version + EOL/behind-latest urgency.
+                      No remediation prompt (shared hosting is updated via the control panel). */}
+                  {(runtimeByHost.get(h.id) ?? []).map((r) => (
+                    <div key={r.name} className={`mb-1 flex flex-wrap items-center gap-2 border-l-2 pl-3 py-1 ${r.severity === 'critical' ? 'border-red-300' : r.severity === 'high' ? 'border-orange-300' : 'border-line'}`}>
+                      <Link href={`/findings?host=${h.id}&q=${encodeURIComponent(r.name)}`} className="font-medium text-accent">ランタイム：{r.name} {r.version}</Link>
+                      {r.status === 'eol' && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">EOL（サポート終了）</span>}
+                      {r.status === 'outdated' && <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>}
+                      {r.status === 'ok' && <span className="text-[11px] text-green-600">最新</span>}
+                      {r.status === 'unknown' && <span className="text-[11px] text-muted">版の判定情報なし</span>}
+                      <span className="ml-auto text-[11px] text-muted">共有ホスティングはコントロールパネルで更新</span>
+                    </div>
+                  ))}
                   {envList.filter((e) => Number(e.k) + Number(e.c) + Number(e.hi) > 0).map((e) => (
                     <div key={e.id} className="mb-1 flex flex-wrap items-center gap-2 border-l-2 border-indigo-300 pl-3 py-1">
                       <Link href={`/systems/${e.id}`} className="font-medium text-accent">実行環境：<Masked kind="system">{e.name}</Masked></Link>

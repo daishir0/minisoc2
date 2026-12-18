@@ -54,6 +54,8 @@ export function ago(d: Date | string | null | undefined): string {
 
 export function vulnLink(id: string, cve?: string | null) {
   const isCve = /^CVE-/.test(id);
+  // Synthetic minisoc2 ids (e.g. RUNTIME-EOL-php-8.3) have no external page — render them as plain text.
+  if (id.startsWith('RUNTIME-')) return <span className="font-mono text-xs text-muted">{id}</span>;
   const href = isCve ? `https://nvd.nist.gov/vuln/detail/${id}` : `https://osv.dev/vulnerability/${id}`;
   // For a non-CVE id (e.g. GHSA), also surface the CVE alias when the advisory carries one, so the finding
   // is readable and searchable by CVE. (Appears automatically once the upstream advisory assigns a CVE.)

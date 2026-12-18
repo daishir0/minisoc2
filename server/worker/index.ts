@@ -11,6 +11,7 @@ import { syncKev } from '../src/lib/feeds';
 import { syncWordfence } from '../src/lib/wordfence';
 import { syncWpscanEnrich } from '../src/lib/wpscan';
 import { syncSigma } from '../src/lib/sigma';
+import { syncRuntimeReleases } from '../src/lib/runtime';
 import { pollPull } from '../src/lib/pullssh';
 import { fetchExternal, lookupCve } from '../src/lib/cvelookup';
 import { dropOldPartitions, ensurePartition, pruneLogSeen } from '../src/lib/logs';
@@ -73,6 +74,21 @@ async function feeds() {
     }
   } catch (e) {
     log(`wordfence sync failed: ${errMsg(e)}`);
+  }
+  // Language-runtime release/EOL data (endoflife.date) for raw interpreters (php/python/…). Refreshed once a
+  // day; re-matches hosts that carry a runtime so new EOL / behind-latest findings surface promptly.
+  try {
+    const rr = await getSetting<{ at: number }>('runtime_releases_run', { at: 0 });
+    if (Date.now() - (rr.at || 0) > 24 * 3600_000) {
+      await setSetting('runtime_releases_run', { at: Date.now() });
+      const n = await syncRuntimeReleases();
+      if (n > 0) {
+        log(`runtime releases synced: ${n} cycles`);
+        await q("UPDATE hosts SET needs_match=true WHERE NOT disabled AND baseline_done AND EXISTS(SELECT 1 FROM host_packages p WHERE p.host_id=hosts.id AND p.ecosystem='runtime')");
+      }
+    }
+  } catch (e) {
+    log(`runtime releases sync failed: ${errMsg(e)}`);
   }
   // Stale feeds silently produce false negatives (the Trivy DB lesson), so they are alerts — but the
   // threshold must match each feed's own cadence. Sigma rules are synced weekly, so 48h is a false

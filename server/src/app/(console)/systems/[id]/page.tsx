@@ -119,7 +119,8 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
         <StackBadge stack={s.stack || detected} version={s.stack_version} className="px-2 py-0.5 text-xs" />
         {s.ignored && <span className="rounded bg-slate-500 px-2 py-0.5 text-xs text-white">除外中</span>}
         <span className="text-sm text-muted"><Masked kind="host">{s.host}</Masked> · {s.root === '__os__' ? 'OSのパッケージマネージャ' : <span className="break-all font-mono"><Masked kind="path">{s.root}</Masked></span>}</span>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          <a href="#settings" className="btn-ghost text-xs">⚙️ 設定</a>
           <ConfirmCollect hostId={s.host_id} pull={hinfo?.kind === 'pull'} online={wsOnline} lastSeenAt={hinfo?.last_seen_at ? new Date(hinfo.last_seen_at).toISOString() : null} label="このホストを今すぐ収集" />
         </div>
       </div>
@@ -240,7 +241,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
           : <SbomTable components={comps} />}
       </Card>
 
-      <details className="rounded-lg border border-line">
+      <details id="settings" className="scroll-mt-20 rounded-lg border border-line">
         <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">⚙️ 設定・詳細（登録内容／概要／除外パス／改ざん監視）</summary>
         <div className="space-y-6 border-t border-line p-4">
       <div className="grid gap-6 lg:grid-cols-3">
