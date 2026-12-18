@@ -154,10 +154,18 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
             ELSE (SELECT array_agg(x) FROM jsonb_array_elements_text(h.agent_config->'aidePaths') x) END AS dirs
      FROM hosts h LEFT JOIN pull_targets pt ON pt.host_id=h.id WHERE h.id=$1`, [hostId]))[0];
   const watchDirs = [...new Set((cfgRow?.dirs ?? []).map((d) => (d ?? '').replace(/\/+$/, '')).filter(Boolean))];
-  const usableDirs = watchDirs.filter((d) => d.startsWith('/')).sort((a, b) => b.length - a.length); // longest-first
-  const dirMode = usableDirs.length > 0;
+  // Pull/shared-hosting configs are ~-relative (e.g. "~/www"). Expand ~ to the host's home — derived from the
+  // most common /home/<user> (or /usr/home/<user>) prefix in the actual change paths — so these also become
+  // absolute watch-directory rows (not the legacy area fallback). The row keeps its original label (~/www).
+  const homeCounts: Record<string, number> = {};
+  for (const r of rows) { const m = r.path.match(/^(\/(?:usr\/)?home\/[^/]+)/); if (m) homeCounts[m[1]] = (homeCounts[m[1]] ?? 0) + 1; }
+  const home = Object.entries(homeCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+  const expand = (d: string) => (d === '~' ? home : d.startsWith('~/') ? home + d.slice(1) : d);
+  const dirDefs = watchDirs.map((d) => ({ key: expand(d), label: d })).filter((x) => x.key.startsWith('/'));
+  const dirMode = dirDefs.length > 0;
   const OTHER = '__other__';
-  const assign = (p: string) => usableDirs.find((d) => p === d || p.startsWith(d + '/')) ?? OTHER;
+  const byLen = [...dirDefs].sort((a, b) => b.key.length - a.key.length); // longest-first match
+  const assign = (p: string) => byLen.find((d) => p === d.key || p.startsWith(d.key + '/'))?.key ?? OTHER;
   const subOf = (p: string, dir: string) => {
     if (dir === OTHER) { const seg = p.replace(/^\/+/, '').split('/'); return seg.length ? '/' + seg[0] : p; }
     const rel = p.slice(dir.length).replace(/^\/+/, '');
@@ -187,12 +195,14 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
     const dt = (dayTotals[r.day] ??= { total: 0, exelib: 0 });
     dt.total++; if (a === 'bin' || a === 'sbin' || a === 'lib') dt.exelib++;
   }
-  // Row order + labels + expandable sub-rows.
+  // Row order + labels + expandable sub-rows. In dir mode the row KEY is the absolute path (used for cells +
+  // matching); the LABEL keeps the user's original config (e.g. "~/www").
   const rowKeys: string[] = dirMode
-    ? [...new Set(watchDirs.filter((d) => d.startsWith('/'))), ...(topCells[OTHER] ? [OTHER] : [])]
+    ? [...new Set(dirDefs.map((d) => d.key)), ...(topCells[OTHER] ? [OTHER] : [])]
     : (() => { const s = new Set(Object.keys(topCells)); return [...AREA_ORDER.filter((a) => s.has(a)), ...[...s].filter((a) => !AREA_ORDER.includes(a)).sort()]; })();
+  const labelByKey = new Map(dirDefs.map((d) => [d.key, d.label]));
   const rowLabels: Record<string, string> = {};
-  for (const k of rowKeys) rowLabels[k] = k === OTHER ? '（監視対象外：SSH鍵/cron 等の既定領域）' : k;
+  for (const k of rowKeys) rowLabels[k] = k === OTHER ? '（監視対象外：SSH鍵/cron 等の既定領域）' : (labelByKey.get(k) ?? k);
   const subKeys: Record<string, string[]> = {};
   for (const k of Object.keys(subSeen)) subKeys[k] = [...subSeen[k]].sort();
   // Day axis: the last `range` calendar days (so an empty grid still reads as a timeline).
@@ -223,7 +233,10 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
     if (selArea.includes('|')) { const [dir, sk] = selArea.split('|'); return assign(p) === dir && subOf(p, dir) === sk; }
     return assign(p) === selArea;
   };
-  const selLabel = !selArea ? '' : selArea === OTHER ? '監視対象外' : selArea.includes('|') ? selArea.replace('|', ' ／ ') : selArea;
+  const selLabel = !selArea ? ''
+    : selArea === OTHER ? '監視対象外'
+    : selArea.includes('|') ? `${labelByKey.get(selArea.split('|')[0]) ?? selArea.split('|')[0]} ／ ${selArea.split('|')[1]}`
+    : (labelByKey.get(selArea) ?? selArea);
   const detail = curDay
     ? rows.filter((r) => r.day === curDay && matchArea(r.path))
         .sort((a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev] || a.path.localeCompare(b.path))
