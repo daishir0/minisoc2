@@ -33,13 +33,13 @@ const SEV_VALUES = ['critical', 'high', 'medium', 'low', 'unknown'];
 export default async function FindingsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   // Filters (status / severity view / host / KEV / source / system / q) shared with the CSV export.
-  const { status, whereSql, params, showAll, sevParam, screenLevel } = await buildFindingsWhere(sp);
+  const { status, withAcked, whereSql, params, showAll, sevParam, screenLevel } = await buildFindingsWhere(sp);
   const page = Math.max(0, Number(sp.page ?? 0) || 0);
   const total = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM findings f WHERE ${whereSql}`, params))[0].n);
   const rows = await q<{
     id: string; host_id: string; host: string; vuln_id: string; ecosystem: string; pkg: string; version: string; fixed: string;
     severity: string; kev: boolean; source: string; first_seen: Date; summary: string | null; suppress_reason: string | null; suppress_note: string | null; cvss: string | null;
-    epss: number | null; pub: boolean; cve_alias: string | null;
+    epss: number | null; pub: boolean; cve_alias: string | null; status: string;
   }>(
     `SELECT f.*, h.name AS host, (SELECT v.summary FROM vulns v WHERE v.id=f.vuln_id OR f.vuln_id = ANY(v.aliases) LIMIT 1) AS summary,
        (SELECT a FROM vulns v, unnest(v.aliases) a WHERE v.id=f.vuln_id AND a LIKE 'CVE-%' LIMIT 1) AS cve_alias,
@@ -74,6 +74,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
         <select name="source" defaultValue={sp.source ?? ''} className="input sm:w-auto"><option value="">種別：すべて</option><option value="os-advisory">OSパッケージ</option><option value="osv">アプリ依存</option></select>
         <select name="fix" defaultValue={sp.fix ?? ''} className="input sm:w-auto"><option value="">パッチ：すべて</option><option value="has">パッチあり（対応可）</option><option value="none">パッチ未提供（監視）</option></select>
         <label className="flex items-center gap-1"><input type="checkbox" name="kev" value="1" defaultChecked={sp.kev === '1'} /> KEVのみ</label>
+        {status === 'open' && <label className="flex items-center gap-1" title="未対応に加えて「影響なし（確認済み）」も一覧に表示します"><input type="checkbox" name="acked" value="1" defaultChecked={withAcked} /> 確認済みも表示</label>}
         <input name="q" defaultValue={sp.q ?? ''} placeholder="CVE またはパッケージ名" className="input col-span-2 sm:w-48" />
         {sp.host && <input type="hidden" name="host" value={sp.host} />}
         {sp.system && <input type="hidden" name="system" value={sp.system} />}
@@ -92,7 +93,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
             <div className="mt-1 break-all font-mono text-xs">{f.pkg} <span className="text-muted">{f.version.slice(0, 80)}</span></div>
             {f.fixed && <div className="break-all text-xs text-muted">修正版：{f.fixed.slice(0, 80)}</div>}
             <div className="mt-1 text-xs text-muted"><Link className="text-accent" href={`/hosts/${f.host_id}`}><Masked kind="host">{f.host}</Masked></Link> · {ago(f.first_seen)}</div>
-            {status === 'open' && (
+            {f.status === 'open' && (
               <details className="mt-1">
                 <summary className="cursor-pointer text-xs text-accent">影響なしにする…</summary>
                 <form action={suppressFinding} className="mt-2 space-y-2">
@@ -103,7 +104,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
                 </form>
               </details>
             )}
-            {status === 'suppressed' && (
+            {f.status === 'suppressed' && (
               <form action={suppressFinding} className="mt-1 text-xs">
                 <span className="text-muted">{VEX_LABEL[f.suppress_reason ?? ''] ?? f.suppress_reason}{f.suppress_note ? `: ${f.suppress_note}` : ''}</span>
                 <input type="hidden" name="id" value={f.id} /><input type="hidden" name="undo" value="1" />
@@ -127,7 +128,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
                 <td><Link className="text-accent" href={`/hosts/${f.host_id}`}><Masked kind="host">{f.host}</Masked></Link></td>
                 <td className="whitespace-nowrap text-xs">{ago(f.first_seen)}</td>
                 <td>
-                  {status === 'open' && (
+                  {f.status === 'open' && (
                     <details>
                       <summary className="cursor-pointer text-xs text-accent">影響なしにする…</summary>
                       <form action={suppressFinding} className="mt-2 w-64 space-y-2">
@@ -138,7 +139,7 @@ export default async function FindingsPage({ searchParams }: { searchParams: Pro
                       </form>
                     </details>
                   )}
-                  {status === 'suppressed' && (
+                  {f.status === 'suppressed' && (
                     <form action={suppressFinding} className="text-xs">
                       <div className="text-muted">{VEX_LABEL[f.suppress_reason ?? ''] ?? f.suppress_reason}{f.suppress_note ? `: ${f.suppress_note}` : ''}</div>
                       <input type="hidden" name="id" value={f.id} /><input type="hidden" name="undo" value="1" />

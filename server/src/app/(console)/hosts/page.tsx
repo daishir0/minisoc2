@@ -121,7 +121,7 @@ export default async function HostsPage() {
                       {r.status === 'eol' && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">EOL（サポート終了）</span>}
                       {r.status === 'outdated' && <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>}
                       {r.status === 'ok' && <span className="text-[11px] text-green-600">最新</span>}
-                      {r.status === 'unknown' && <span className="text-[11px] text-muted">版の判定情報なし</span>}
+                      {r.status === 'unknown' && <span className="text-[11px] text-muted" title="このバージョンのサポート期限/最新リリース情報をまだ取得できていません（フィード反映待ち）。危険という意味ではありません。">最新/EOL情報の取得待ち</span>}
                       {(r.status === 'eol' || r.status === 'outdated') && (
                         osm
                           ? <Link href={os?.sid ? `/systems/${os.sid}` : `/hosts/${h.id}`} className="ml-auto text-[11px] text-accent">OS更新で対処 →</Link>
