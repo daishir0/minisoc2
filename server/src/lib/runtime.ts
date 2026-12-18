@@ -53,6 +53,31 @@ export async function syncRuntimeReleases(): Promise<number> {
   return n;
 }
 
+// php.net publishes each new patch release (which carries the security fixes) the moment it ships, whereas
+// endoflife.date lags it by hours to days. For PHP we therefore override each active cycle's cached `latest`
+// with php.net's authoritative value, so a same-day security release (e.g. 8.4.29) is flagged "最新未満"
+// immediately instead of looking "最新". EOL/support dates still come from endoflife.date. PHP-specific;
+// other runtimes keep using endoflife.date (add an analogous override only where an official fast feed exists).
+export async function syncPhpReleases(): Promise<number> {
+  const cycles = await q<{ cycle: string; latest: string; eol: string }>("SELECT cycle, latest, eol FROM runtime_releases WHERE product='php'");
+  let n = 0;
+  for (const c of cycles) {
+    if (eolPassed(c.eol)) continue; // EOL branches receive no further releases
+    if (!/^\d+\.\d+$/.test(c.cycle)) continue;
+    try {
+      const res = await fetch(`https://www.php.net/releases/index.php?json&version=${encodeURIComponent(c.cycle)}&max=1`, { signal: AbortSignal.timeout(15_000), headers: { 'user-agent': 'minisoc2' } });
+      if (!res.ok) continue;
+      const data = (await res.json()) as Record<string, unknown>;
+      const ver = Object.keys(data)[0];
+      if (!ver || !/^\d+\.\d+\.\d+/.test(ver)) continue;
+      if (c.latest && compareVersions(ver, c.latest) <= 0) continue; // only ever move latest forward
+      await q("UPDATE runtime_releases SET latest=$2, fetched_at=now() WHERE product='php' AND cycle=$1", [c.cycle, ver]);
+      n++;
+    } catch { /* keep the endoflife.date value on a transient failure */ }
+  }
+  return n;
+}
+
 export type RuntimeStatus = 'eol' | 'outdated' | 'ok' | 'unknown';
 export interface RuntimePosture {
   name: string; product: string; version: string; kind: string; // kind = PHP SAPI (mod_php/php-fpm/cli) or ''

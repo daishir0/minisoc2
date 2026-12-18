@@ -11,7 +11,7 @@ import { syncKev } from '../src/lib/feeds';
 import { syncWordfence } from '../src/lib/wordfence';
 import { syncWpscanEnrich } from '../src/lib/wpscan';
 import { syncSigma } from '../src/lib/sigma';
-import { syncRuntimeReleases } from '../src/lib/runtime';
+import { syncRuntimeReleases, syncPhpReleases } from '../src/lib/runtime';
 import { pollPull } from '../src/lib/pullssh';
 import { fetchExternal, lookupCve } from '../src/lib/cvelookup';
 import { dropOldPartitions, ensurePartition, pruneLogSeen } from '../src/lib/logs';
@@ -89,6 +89,22 @@ async function feeds() {
     }
   } catch (e) {
     log(`runtime releases sync failed: ${errMsg(e)}`);
+  }
+  // PHP patch releases ship on php.net immediately (endoflife.date lags days), so refresh PHP's "latest" from
+  // php.net on a shorter cadence to catch same-day security releases (e.g. 8.4.29). Re-match PHP hosts when a
+  // cycle's latest advances so the new "最新未満" surfaces without waiting for the daily endoflife run.
+  try {
+    const pr = await getSetting<{ at: number }>('php_releases_run', { at: 0 });
+    if (Date.now() - (pr.at || 0) > 6 * 3600_000) {
+      await setSetting('php_releases_run', { at: Date.now() });
+      const n = await syncPhpReleases();
+      if (n > 0) {
+        log(`php.net releases synced: ${n} cycles advanced`);
+        await q("UPDATE hosts SET needs_match=true WHERE NOT disabled AND baseline_done AND EXISTS(SELECT 1 FROM host_packages p WHERE p.host_id=hosts.id AND p.ecosystem='runtime' AND p.name='php')");
+      }
+    }
+  } catch (e) {
+    log(`php.net releases sync failed: ${errMsg(e)}`);
   }
   // Stale feeds silently produce false negatives (the Trivy DB lesson), so they are alerts — but the
   // threshold must match each feed's own cadence. Sigma rules are synced weekly, so 48h is a false
