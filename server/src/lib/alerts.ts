@@ -254,10 +254,15 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
         lines.push(`■ ${host}　KEV ${kev}・緊急 ${crit}`);
         for (const g of groups.slice(0, PER_HOST)) {
           const pkgs = g.pkgs && g.pkgs.length ? (g.pkgs.length <= 1 ? g.pkgs[0] : `${g.pkgs[0]} ほか${g.pkgs.length - 1}`) : g.pkg;
-          const cve = cveOf(g.vuln_id);
+          // The identifier to show + to link by. A CVE/GHSA id is shown as-is and searched by that id;
+          // a synthetic runtime finding (no CVE) shows its reason and is searched by the package name —
+          // never "CVE不明".
+          const isRt = g.vuln_id.startsWith('RUNTIME-');
+          const label = isRt ? (g.vuln_id.startsWith('RUNTIME-EOL-') ? 'サポート終了（EOL）' : '最新リリース未満') : g.vuln_id;
+          const qv = isRt ? (g.pkgs?.[0] ?? g.pkg) : g.vuln_id;
           const epss = g.epss != null ? ` EPSS ${Math.round(g.epss * 100)}%` : '';
-          lines.push(`  ・${g.kev ? 'KEV' : '緊急'} ${cve}（${pkgs}）${epss}`);
-          lines.push(`     ▶ ${url}/findings?host=${host_id}&q=${cve}&all=1`);
+          lines.push(`  ・${g.kev ? 'KEV' : '緊急'} ${label}（${pkgs}）${epss}`);
+          lines.push(`     ▶ ${url}/findings?host=${host_id}&q=${encodeURIComponent(qv)}&all=1`);
         }
         if (groups.length > PER_HOST) lines.push(`  …ほか ${groups.length - PER_HOST}件`);
       }
