@@ -8,6 +8,7 @@ import { FileHeatmap, type HeatCell } from '@/components/FileHeatmap';
 import { PromptPicker, type PickRow } from '@/components/PromptPicker';
 import { q } from '@/lib/db';
 import { pathArea, pathCategory, CATEGORY_LABEL } from '@/lib/fileintegrity';
+import { b64urlEncode, b64urlDecode } from '@/lib/b64url';
 import { ackFileChange } from '../actions';
 
 // File-integrity: host-first. Pick a host (3rd-level HostSubTabs, ?host=) → an area×day heatmap of that
@@ -58,7 +59,7 @@ export default async function IntegrityPage({ searchParams }: { searchParams: Pr
       <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
       <AlertFocus hostId={hostOk} kinds={['state', 'scan', 'baseline']} focus={sp.focus} label="この通知の事象（ファイル改ざん・収集カバレッジ）" />
 
-      {hostOk ? await HostView(hostOk, range, sp.day, sp.area) : await FleetView(hostsAll)}
+      {hostOk ? await HostView(hostOk, range, sp.day, sp.area ? b64urlDecode(sp.area) : undefined) : await FleetView(hostsAll)}
 
       {/* Cross-host safety net: unacked CRITICAL file changes anywhere. Hidden entirely at 0 (no empty frame);
           when a host is selected it sits below that host's heatmap, which is the primary view. */}
@@ -74,7 +75,7 @@ export default async function IntegrityPage({ searchParams }: { searchParams: Pr
                   <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev]}`}>{SEV_LABEL[d.sev]}</span>
                   <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
                   <span className="whitespace-nowrap text-[11px] text-muted">{d.day}</span>
-                  <Link href={`/integrity?host=${d.host_id}&range=${range}&day=${d.day}&area=${encodeURIComponent(pathArea(d.path))}`} scroll={false} className="text-xs text-accent"><Masked kind="host">{d.host}</Masked></Link>
+                  <Link href={`/integrity?host=${d.host_id}&range=${range}&day=${d.day}`} scroll={false} className="text-xs text-accent"><Masked kind="host">{d.host}</Masked></Link>
                   <span className="hidden font-mono text-[11px] text-muted sm:inline">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
                   <form action={ackFileChange} className="ml-auto shrink-0">
                     <input type="hidden" name="day" value={d.day} /><input type="hidden" name="host_id" value={d.host_id} /><input type="hidden" name="path" value={d.path} />
@@ -249,7 +250,7 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
         right={
           <div className="flex items-center gap-2 text-xs">
             <div className="flex items-center gap-1.5">
-              {[30, 60, 90].map((r) => <Link key={r} href={`/integrity?host=${hostId}&range=${r}${selDay ? `&day=${selDay}` : ''}${selArea ? `&area=${encodeURIComponent(selArea)}` : ''}`} scroll={false} className={`rounded-full border px-2 py-0.5 ${range === r ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{r}日</Link>)}
+              {[30, 60, 90].map((r) => <Link key={r} href={`/integrity?host=${hostId}&range=${r}${selDay ? `&day=${selDay}` : ''}${selArea ? `&area=${b64urlEncode(selArea)}` : ''}`} scroll={false} className={`rounded-full border px-2 py-0.5 ${range === r ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{r}日</Link>)}
             </div>
             <Link href={`/hosts/${hostId}/settings#aide`} className="btn-ghost text-xs">⚙️ 設定</Link>
           </div>

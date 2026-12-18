@@ -2,6 +2,7 @@
 
 import { useState, Fragment } from 'react';
 import Link from 'next/link';
+import { b64urlEncode } from '@/lib/b64url';
 
 // Inlined (not imported from @/lib/fileintegrity, which pulls server-only Node modules) so this client
 // component stays client-safe.
@@ -41,7 +42,7 @@ export function FileHeatmap({ host, range, days, rows, labels, cats, topCells, s
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (k: string) => setOpen((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
-  const base = (area: string, day: string) => `/integrity?host=${host}&range=${range}&area=${encodeURIComponent(area)}&day=${day}`;
+  const base = (area: string, day: string) => `/integrity?host=${host}&range=${range}&area=${b64urlEncode(area)}&day=${day}`;
   const dayHref = (day: string) => `/integrity?host=${host}&range=${range}&day=${day}`;
 
   const Cell = ({ c, area, d }: { c: HeatCell | undefined; area: string; d: string }) => {
