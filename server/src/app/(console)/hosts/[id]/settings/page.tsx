@@ -185,10 +185,10 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
         </Card>
       )}
       {!pull && h.agent_config && (
-        <Card title="エージェント設定・操作">
-          <p className="mb-3 text-sm text-muted">サーバーから配布できるのは<b>収集を減らす方向の設定だけ</b>（除外の追加・無効化）です。スキャン対象やログ対象など<b>内容を読む設定はホスト上（SSH）でのみ</b>変更できます。</p>
+        <div id="aide" className="scroll-mt-20"><Card title="エージェント設定・操作">
+          <p className="mb-3 text-sm text-muted">サーバーから配布できるのは<b>収集を減らす方向の設定だけ</b>（除外の追加・無効化）です。スキャン対象やログ対象、<b>改ざん検知の監視対象ディレクトリなど内容を読む設定はホスト上（SSH）でのみ</b>変更できます（下のコマンドで適用）。</p>
           <AgentConfigCard cfg={h.agent_config} invoke={h.agent_meta?.invoke ?? ''} root={!!h.agent_meta?.root} version={h.agent_version} latest={agentLatest} intervalHours={h.agent_meta?.intervalHours} hostId={h.id} online={wsOnline} />
-        </Card>
+        </Card></div>
       )}
       {pull && pullCfg && (
         <Card title="SSH接続の状態（プル型）">
@@ -207,7 +207,7 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
         </Card>
       )}
       {pull && pullCfg && (
-        <Card title="ファイル改ざん検知の監視対象（AIDE相当）">
+        <div id="aide" className="scroll-mt-20"><Card title="ファイル改ざん検知の監視対象（AIDE相当）">
           <p className="text-xs text-muted">検知の結果は「概要」「収集データ」で確認できます。ここでは<b>監視対象のディレクトリ</b>を設定します。</p>
           <form action={savePullAide} className="mt-3 space-y-2">
             <input type="hidden" name="id" value={h.id} />
@@ -219,7 +219,7 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
             <textarea name="aideExcludes" rows={2} className="input font-mono text-xs" defaultValue={(pullCfg.aide_excludes ?? []).join('\n')} placeholder={'**/cache\n~/www/example.com/wp-content/uploads'} />
             <PendingButton className="btn-ghost" pendingText="保存中…">保存（次回の収集から反映）</PendingButton>
           </form>
-        </Card>
+        </Card></div>
       )}
 
       <Card title={`操作ログ（配布・更新・収集の監査）${ops.length ? `（最近 ${ops.length}）` : ''}`}>

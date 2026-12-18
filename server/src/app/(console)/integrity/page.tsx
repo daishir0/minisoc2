@@ -175,10 +175,10 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
     return '未説明（要確認）';
   };
 
-  // Which day's detail to show: the explicit ?day= (even if it had no changes → shown as 変化なし), else the
-  // newest day that actually had changes so landing from the data hub shows real detail, not a blank grid.
-  const changeDays = [...new Set(rows.map((r) => r.day))].sort().reverse();
-  const curDay = selDay ?? changeDays[0];
+  // Which day's detail to show: ONLY the explicit ?day= (a tapped cell / column, or a deep link). On a bare
+  // host view we deliberately do NOT auto-open the newest day — the per-day file list is heavy, so we show
+  // just the heatmap and let the user tap a day/cell to load that day's diff.
+  const curDay = selDay;
   // Detail for the selected day — all areas by default, narrowed when an area cell was tapped.
   const detail = curDay
     ? rows.filter((r) => r.day === curDay && (!selArea || pathArea(r.path) === selArea))
@@ -217,6 +217,7 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
           <span>最終収集 {hrow.last_collect ? `${iso(hrow.last_collect)}（${ago(hrow.last_collect)}）` : '-'}</span>
           {Number(hrow.unacked) > 0 && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">未確認重大 {hrow.unacked}</span>}
           {live.length > 0 && <span className="text-amber-600 dark:text-amber-400">本日の未確定差分 {live.length}件（基点以降）</span>}
+          <Link href={`/hosts/${hostId}/settings#aide`} className="ml-auto text-accent">⚙️ 改ざん検知の対象／除外ディレクトリを変更 →</Link>
         </div>
         {rows.length === 0
           ? <p className="text-sm text-green-600">✅ 直近{range}日、このホストで記録された日次のファイル変化はありません。{stale ? `（最終収集 ${iso(hrow.last_collect!)}・以降は未収集）` : ''}</p>
