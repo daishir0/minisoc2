@@ -142,7 +142,7 @@ const eolPassed = (eol: string): boolean => {
 };
 
 // Posture of one interpreter version against the cached release cycles.
-export function posture(name: string, product: string, version: string, rows: { cycle: string; latest: string; eol: string; security?: boolean }[], kind = '', forceCritical = false): RuntimePosture {
+export function posture(name: string, product: string, version: string, rows: { cycle: string; latest: string; eol: string; security?: boolean }[], kind = ''): RuntimePosture {
   const base: RuntimePosture = { name, product, version, kind, status: 'unknown', severity: 'unknown', latest: '', eol: '', cycle: '', security: false };
   const v = version.trim();
   if (!v) return base;
@@ -155,25 +155,25 @@ export function posture(name: string, product: string, version: string, rows: { 
   const out: RuntimePosture = { ...base, cycle: cyc.cycle, latest: cyc.latest, eol: cyc.eol, security };
   if (eolPassed(cyc.eol)) return { ...out, status: 'eol', severity: 'critical' };
   if (cyc.latest && compareVersions(v, cyc.latest) < 0) {
-    // Behind the cycle's latest. Normally hygiene (high); but if that latest is a security release — or the
-    // user marked this product critical-on-outdated — it carries unpatched fixes, so treat it as critical.
-    return { ...out, status: 'outdated', severity: (security || forceCritical) ? 'critical' : 'high' };
+    // Behind the cycle's latest. This is hygiene ("a newer release exists"), not a confirmed vulnerability,
+    // so it is high — UNLESS a feed tells us that latest is a SECURITY release (php.net / nodejs), in which
+    // case it carries unpatched fixes and is critical. Real CVEs for OS-package server software arrive
+    // separately via the OS-advisory path; we never assert "critical" on a bare version gap.
+    return { ...out, status: 'outdated', severity: security ? 'critical' : 'high' };
   }
   return { ...out, status: 'ok', severity: 'low' };
 }
 
-// Per-host runtime posture (used by matching + the host list UI). `criticalProducts` are products the user
-// opted to treat as critical when behind-latest (for software that has no security-release feed of its own).
-export async function hostRuntimes(hostId: string, criticalProducts: string[] = []): Promise<RuntimePosture[]> {
+// Per-host runtime posture (used by matching + the host list UI).
+export async function hostRuntimes(hostId: string): Promise<RuntimePosture[]> {
   const pkgs = await q<{ name: string; version: string; sources: string[] }>("SELECT name, version, sources FROM host_packages WHERE host_id=$1 AND ecosystem='runtime' ORDER BY name", [hostId]);
-  const crit = new Set(criticalProducts);
   const out: RuntimePosture[] = [];
   for (const p of pkgs) {
     const product = RUNTIME_PRODUCTS[p.name.toLowerCase()];
     if (!product) continue;
     const kind = (p.sources ?? []).find((s) => s && s !== 'cli') ?? ''; // PHP SAPI (mod_php/php-fpm) etc.
     const rows = await q<{ cycle: string; latest: string; eol: string; security: boolean }>('SELECT cycle, latest, eol, security FROM runtime_releases WHERE product=$1', [product]);
-    out.push(posture(p.name, product, p.version, rows, kind, crit.has(product)));
+    out.push(posture(p.name, product, p.version, rows, kind));
   }
   return out;
 }

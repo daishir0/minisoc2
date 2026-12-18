@@ -280,9 +280,8 @@ async function candidates(hostId: string): Promise<Map<string, Candidate>> {
   // Raw language runtimes (ecosystem 'runtime': php/python/… on shared hosting, not an OS package) have no
   // OSV/distro advisory, so flag them when the interpreter is past end-of-life (no security support → no
   // patch = 監視のみ) or behind the cycle's latest release (which carries the security fixes = パッチあり).
-  const rtPolicy = await getPolicy();
-  const runtimeDisabled = new Set(rtPolicy.runtimeDisabled ?? []);
-  for (const r of await hostRuntimes(hostId, rtPolicy.runtimeCriticalProducts ?? [])) {
+  const runtimeDisabled = new Set((await getPolicy()).runtimeDisabled ?? []);
+  for (const r of await hostRuntimes(hostId)) {
     if (runtimeDisabled.has(r.product)) continue; // user opted this server software out of monitoring
     if (r.status !== 'eol' && r.status !== 'outdated') continue;
     const eol = r.status === 'eol';

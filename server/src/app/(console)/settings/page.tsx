@@ -147,17 +147,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               ))}
             </div>
             <span className="mt-2 block text-xs text-muted">チェックした製品の<b>本体バージョンのEOL/最新未満を検知・アラート</b>します（全ホスト共通）。外すと検知・アラートを止め、資産（ホスト）画面の一覧からも表示しません。例：Ruby を使っていなければ外す。</span>
-            <div className="mt-4">
-              <span className="mb-2 block font-medium">最新未満を「緊急」扱いにする製品</span>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
-                {RUNTIME_PRODUCT_LIST.map((r) => (
-                  <label key={r.product} className="flex items-center gap-1.5">
-                    <input type="checkbox" name="runtimeCritical" value={r.product} defaultChecked={(p.runtimeCriticalProducts ?? []).includes(r.product)} /> {r.label}
-                  </label>
-                ))}
-              </div>
-              <span className="mt-2 block text-xs text-muted"><b>PHP・Node.js は公式フィードで「セキュリティリリースの最新未満」を自動で緊急に格上げ</b>するため、通常ここは不要です。セキュリティ判定の公式フィードが無い製品（Apache/Nginx/MySQL 等）で、外部公開など重要なものは、ここにチェックすると<b>最新未満を常に緊急</b>（トップ表示＋メール対象）にできます。</span>
-            </div>
+            <span className="mt-2 block text-xs text-muted"><b>「最新未満」は"新しい版が出ている"という衛生情報</b>で、それ自体は脆弱性ではありません（既定は「高」）。PHP・Node.js のみ、公式フィードで<b>その新版がセキュリティリリース</b>と分かった場合に自動で<b>緊急</b>へ格上げします。その他の製品（Apache/Nginx/MySQL 等）の実際のCVEは、OSパッケージとして入っていれば<b>OSアドバイザリ経由で別途検知</b>されます。</span>
           </div>
           <div className="mt-2 border-t border-line pt-4"><button className="btn">保存</button></div>
         </ActionForm>

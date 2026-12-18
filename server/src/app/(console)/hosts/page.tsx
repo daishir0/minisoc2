@@ -49,9 +49,8 @@ export default async function HostsPage() {
      WHERE s.root='__os__' GROUP BY s.id`);
   const osByHost = new Map(osRows.map((r) => [r.host_id, r]));
   // Language-runtime posture per host (raw php/python/… — version + EOL/behind-latest urgency).
-  const policy = await getPolicy();
-  const runtimeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await hostRuntimes(h.id, policy.runtimeCriticalProducts ?? [])] as const)));
-  const runtimeDisabled = new Set(policy.runtimeDisabled ?? []); // user opted-out server software (設定)
+  const runtimeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await hostRuntimes(h.id)] as const)));
+  const runtimeDisabled = new Set((await getPolicy()).runtimeDisabled ?? []); // user opted-out server software (設定)
   // Per-project Node.js (declared engines/.nvmrc, actual service node, or host default).
   const nodeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await projectNodes(h.id)] as const)));
   // shared runtime envs (conda/venv) used by registered projects — each a remediation unit
@@ -127,8 +126,8 @@ export default async function HostsPage() {
                       {r.kind && <span className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{r.kind}</span>}
                       {r.status === 'eol' && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">EOL（サポート終了）</span>}
                       {r.status === 'outdated' && (r.severity === 'critical'
-                        ? <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">最新 {r.latest} 未満（セキュリティ）</span>
-                        : <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>)}
+                        ? <span title={`最新 ${r.latest} は公式にセキュリティリリースとされています。未適用の修正があるため緊急です。`} className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">最新 {r.latest} 未満（セキュリティ）</span>
+                        : <span title={`新しい版 ${r.latest} が出ています（衛生情報。これ自体はCVE確証ではありません）。OSパッケージ導入なら実CVEはOSアドバイザリ経由で別途検知します。`} className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>)}
                       {r.status === 'ok' && <span className="text-[11px] text-green-600">最新</span>}
                       {r.status === 'unknown' && <span className="text-[11px] text-muted" title="このバージョンのサポート期限/最新リリース情報をまだ取得できていません（フィード反映待ち）。危険という意味ではありません。">最新/EOL情報の取得待ち</span>}
                       {(r.status === 'eol' || r.status === 'outdated') && <Link href={`/hosts/${h.id}/software/${r.product}`} className="ml-auto text-[11px] text-accent">対処方法 →</Link>}
