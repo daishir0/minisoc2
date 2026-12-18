@@ -6,10 +6,13 @@
 import { q, q1 } from './db';
 import { compareVersions } from './version';
 
-// host_packages 'runtime' name → endoflife.date product id. composer/other tools are not tracked here.
+// host_packages 'runtime' name → endoflife.date product id (server software: interpreters + web/DB).
+// composer and other tools are not tracked here.
 export const RUNTIME_PRODUCTS: Record<string, string> = {
   php: 'php', python: 'python', python3: 'python', ruby: 'ruby',
   node: 'nodejs', nodejs: 'nodejs', go: 'go', perl: 'perl',
+  apache: 'apache-http-server', nginx: 'nginx', mysql: 'mysql', mariadb: 'mariadb',
+  postgresql: 'postgresql', redis: 'redis',
 };
 
 interface Cycle { cycle: string; latest?: string; eol?: string | boolean; support?: string | boolean }
@@ -42,7 +45,7 @@ export async function syncRuntimeReleases(): Promise<number> {
 
 export type RuntimeStatus = 'eol' | 'outdated' | 'ok' | 'unknown';
 export interface RuntimePosture {
-  name: string; product: string; version: string;
+  name: string; product: string; version: string; kind: string; // kind = PHP SAPI (mod_php/php-fpm/cli) or ''
   status: RuntimeStatus; severity: 'critical' | 'high' | 'low' | 'unknown';
   latest: string; eol: string; cycle: string;
 }
@@ -56,8 +59,8 @@ const eolPassed = (eol: string): boolean => {
 };
 
 // Posture of one interpreter version against the cached release cycles.
-export function posture(name: string, product: string, version: string, rows: { cycle: string; latest: string; eol: string }[]): RuntimePosture {
-  const base: RuntimePosture = { name, product, version, status: 'unknown', severity: 'unknown', latest: '', eol: '', cycle: '' };
+export function posture(name: string, product: string, version: string, rows: { cycle: string; latest: string; eol: string }[], kind = ''): RuntimePosture {
+  const base: RuntimePosture = { name, product, version, kind, status: 'unknown', severity: 'unknown', latest: '', eol: '', cycle: '' };
   const v = version.trim();
   if (!v) return base;
   // Match the cycle that is a prefix of the installed version (longest match first: "8.3" before "8").
@@ -73,13 +76,21 @@ export function posture(name: string, product: string, version: string, rows: { 
 
 // Per-host runtime posture (used by matching + the host list UI).
 export async function hostRuntimes(hostId: string): Promise<RuntimePosture[]> {
-  const pkgs = await q<{ name: string; version: string }>("SELECT name, version FROM host_packages WHERE host_id=$1 AND ecosystem='runtime' ORDER BY name", [hostId]);
+  const pkgs = await q<{ name: string; version: string; sources: string[] }>("SELECT name, version, sources FROM host_packages WHERE host_id=$1 AND ecosystem='runtime' ORDER BY name", [hostId]);
   const out: RuntimePosture[] = [];
   for (const p of pkgs) {
     const product = RUNTIME_PRODUCTS[p.name.toLowerCase()];
     if (!product) continue;
+    const kind = (p.sources ?? []).find((s) => s && s !== 'cli') ?? ''; // PHP SAPI (mod_php/php-fpm) etc.
     const rows = await q<{ cycle: string; latest: string; eol: string }>('SELECT cycle, latest, eol FROM runtime_releases WHERE product=$1', [product]);
-    out.push(posture(p.name, product, p.version, rows));
+    out.push(posture(p.name, product, p.version, rows, kind));
   }
   return out;
+}
+
+// Whether a host is OS-package-managed (self-managed Linux: rpm/dpkg) vs shared hosting (interpreters only).
+// Drives the remediation path: self-managed → OS-update prompt; shared hosting → control-panel note.
+export async function hostOsManaged(hostId: string): Promise<boolean> {
+  const r = await q1<{ n: string }>("SELECT count(*) n FROM host_packages WHERE host_id=$1 AND (ecosystem='rpm' OR ecosystem LIKE 'Ubuntu%' OR ecosystem LIKE 'Debian%' OR ecosystem LIKE 'Alpine%')", [hostId]);
+  return Number(r?.n ?? 0) > 0;
 }

@@ -284,9 +284,10 @@ async function candidates(hostId: string): Promise<Map<string, Candidate>> {
     if (r.status !== 'eol' && r.status !== 'outdated') continue;
     const eol = r.status === 'eol';
     const vid = `RUNTIME-${eol ? 'EOL' : 'UPDATE'}-${r.product}-${r.cycle}`;
+    const kindLabel = r.kind ? `（${r.kind}）` : '';
     const summary = eol
-      ? `${r.name} ${r.version} はサポート終了（EOL ${r.eol || '期限切れ'}）。セキュリティ修正が提供されないため、サポート中のメジャーへ移行が必要。`
-      : `${r.name} ${r.version} はこのサイクルの最新 ${r.latest} 未満。最新リリースのセキュリティ修正が未適用の可能性。`;
+      ? `${r.name} ${r.version}${kindLabel} はサポート終了（EOL ${r.eol || '期限切れ'}）。セキュリティ修正が提供されないため、サポート中のメジャーへ移行が必要。`
+      : `${r.name} ${r.version}${kindLabel} はこのサイクルの最新 ${r.latest} 未満。最新リリースのセキュリティ修正が未適用の可能性。`;
     await q(
       `INSERT INTO vulns(id, aliases, summary, severity, cvss, fetched_at) VALUES ($1, '{}', $2, $3, NULL, now())
        ON CONFLICT (id) DO UPDATE SET summary=EXCLUDED.summary, severity=EXCLUDED.severity, fetched_at=now()`,

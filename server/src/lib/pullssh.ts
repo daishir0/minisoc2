@@ -113,6 +113,17 @@ echo '@@HOME@@'; printf '%s\\n' "$HOME"
 echo '@@OSREL@@'; cat /etc/os-release 2>/dev/null; uname -srm 2>/dev/null
 echo '@@RUNTIME@@'
 for c in php python3 python node nodejs ruby perl composer; do v=$(command -v "$c" 2>/dev/null) && printf '%s\\t%s\\n' "$c" "$("$c" --version 2>&1 | head -n1)"; done
+# Server software: web servers / databases (version via -v/-V/--version). The name maps to an endoflife.date product.
+for probe in "apache:httpd -v" "apache:apache2 -v" "nginx:nginx -v" "mysql:mysql --version" "mariadb:mariadb --version" "postgresql:psql --version" "redis:redis-server --version"; do
+  nm=\${probe%%:*}; set -- \${probe#*:}; command -v "\$1" >/dev/null 2>&1 && { o=$("\$@" 2>&1 | head -n1); [ -n "\$o" ] && printf '%s\\t%s\\n' "\$nm" "\$o"; }
+done
+# PHP SAPI kind (how PHP runs — the attack surface differs): mod_php (Apache module) / php-fpm / cli.
+if command -v php >/dev/null 2>&1; then
+  sapi=cli
+  { command -v php-fpm >/dev/null 2>&1 || ls /usr/sbin/php-fpm* /usr/local/sbin/php-fpm* >/dev/null 2>&1; } && sapi=php-fpm
+  { httpd -M 2>/dev/null; apachectl -M 2>/dev/null; apache2ctl -M 2>/dev/null; } | grep -qi 'php[0-9_]*_module' && sapi=mod_php
+  printf 'php-sapi\\t%s\\n' "\$sapi"
+fi
 echo '@@PKG@@'
 if command -v rpm >/dev/null 2>&1; then rpm -qa --qf '%{NAME}\\t%{VERSION}-%{RELEASE}\\n' 2>/dev/null;
 elif command -v dpkg-query >/dev/null 2>&1; then dpkg-query -W -f='\${Package}\\t\${Version}\\n' 2>/dev/null;
@@ -231,13 +242,18 @@ function parsePackages(pkgText: string, runtimeText: string): Pkg[] {
     const [name, version] = line.split('\t');
     if (name && version) out.push({ ecosystem: 'rpm', name: name.trim(), version: version.trim(), source: 'rpm' });
   }
-  // runtime versions (php -v etc.): informational, shown and watchable even without OSV matching
+  // Server-software versions (php/python/apache/nginx/db …): the interpreter/middleware itself. Matched by
+  // EOL/latest (runtime.ts). For PHP we also capture the SAPI (how it runs) in `source`, since the attack
+  // surface differs (mod_php vs php-fpm vs cli).
+  let phpSapi = '';
   for (const line of runtimeText.split('\n')) {
     const [name, ver] = line.split('\t');
     if (!name || !ver) continue;
+    if (name.trim() === 'php-sapi') { phpSapi = ver.trim(); continue; }
     const m = ver.match(/(\d+\.\d+(?:\.\d+)?)/);
     if (m) out.push({ ecosystem: 'runtime', name: name.trim(), version: m[1], source: 'cli' });
   }
+  if (phpSapi) { const php = out.find((p) => p.ecosystem === 'runtime' && p.name === 'php'); if (php) php.source = phpSapi; }
   return out;
 }
 

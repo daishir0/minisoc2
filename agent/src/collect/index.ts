@@ -11,6 +11,7 @@ import { collectDisk } from './disk.js';
 import { collectApps } from './apps.js';
 import { collectConnections } from './conns.js';
 import { collectCrypto, cryptoDue } from './crypto.js';
+import { collectSoftware } from './software.js';
 import { DEFAULT_AIDE_PATHS } from '../config.js';
 
 function hostInfo(): HostInfo {
@@ -53,6 +54,7 @@ export async function collect(cfg: AgentConfig, agentVersion: string): Promise<R
   const apps = await step('apps', () => collectApps(cfg.scanPaths, cfg.skipDirs, errors), { packages: [], roots: [] });
   const osFixed = await step('osFixed', () => dnfFixed(errors, cfg.useSudo), null);
   const services = await step('services', () => linuxServices(errors), []);
+  const software = await step('software', () => collectSoftware(errors), [] as import('../types.js').Pkg[]);
   const processes = await step('processes', () => collectProcesses(errors), []);
   const sys = await step('sys', () => collectSys(errors), undefined as unknown as undefined);
   const disk = await step('disk', () => collectDisk(errors), [] as import('../types.js').DiskInfo[]);
@@ -71,7 +73,7 @@ export async function collect(cfg: AgentConfig, agentVersion: string): Promise<R
     startedAt: new Date(started).toISOString(),
     durationMs: Date.now() - started,
     host: hostInfo(),
-    packages: [...osPkgs, ...deps.packages, ...apps.packages],
+    packages: [...osPkgs, ...deps.packages, ...apps.packages, ...software],
     projectDirs: [...deps.projectDirs, ...apps.roots],
     scanPaths: cfg.scanPaths,
     pythonEnvs: expandEnvs(cfg.pythonEnvs ?? DEFAULT_PYTHON_ENVS),
