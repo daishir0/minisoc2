@@ -9,7 +9,7 @@ import { TreeState } from '@/components/TreeState';
 import { ConfirmCollect } from '@/components/ConfirmCollect';
 import { StackBadge } from '@/components/StackBadge';
 import { AssetTabs } from '@/components/AssetTabs';
-import { hostRuntimes, hostOsManaged } from '@/lib/runtime';
+import { hostRuntimes } from '@/lib/runtime';
 import { projectNodes, nodeLabel } from '@/lib/projectnode';
 import { getPolicy } from '@/lib/settings';
 
@@ -51,7 +51,6 @@ export default async function HostsPage() {
   // Language-runtime posture per host (raw php/python/… — version + EOL/behind-latest urgency).
   const runtimeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await hostRuntimes(h.id)] as const)));
   const runtimeDisabled = new Set((await getPolicy()).runtimeDisabled ?? []); // user opted-out server software (設定)
-  const osManagedByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await hostOsManaged(h.id)] as const)));
   // Per-project Node.js (declared engines/.nvmrc, actual service node, or host default).
   const nodeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await projectNodes(h.id)] as const)));
   // shared runtime envs (conda/venv) used by registered projects — each a remediation unit
@@ -121,21 +120,17 @@ export default async function HostsPage() {
                   ); })()}
                   {/* Server software (interpreters + web/DB): the program itself + version + kind (e.g. PHP SAPI).
                       Self-managed (OS-package) hosts get a remediation path; shared hosting gets a control-panel note. */}
-                  {(() => { const osm = osManagedByHost.get(h.id); return (runtimeByHost.get(h.id) ?? []).filter((r) => !runtimeDisabled.has(r.product)).map((r) => (
+                  {(runtimeByHost.get(h.id) ?? []).filter((r) => !runtimeDisabled.has(r.product)).map((r) => (
                     <div key={r.name} className={`mb-1 flex flex-wrap items-center gap-2 border-l-2 pl-3 py-1 ${r.severity === 'critical' ? 'border-red-300' : r.severity === 'high' ? 'border-orange-300' : 'border-line'}`}>
-                      <Link href={`/findings?host=${h.id}&q=${encodeURIComponent(r.name)}`} className="font-medium text-accent">サーバーソフト：{r.name} {r.version}</Link>
+                      <Link href={`/hosts/${h.id}/software/${r.product}`} className="font-medium text-accent">サーバーソフト：{r.name} {r.version}</Link>
                       {r.kind && <span className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{r.kind}</span>}
                       {r.status === 'eol' && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">EOL（サポート終了）</span>}
                       {r.status === 'outdated' && <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>}
                       {r.status === 'ok' && <span className="text-[11px] text-green-600">最新</span>}
                       {r.status === 'unknown' && <span className="text-[11px] text-muted" title="このバージョンのサポート期限/最新リリース情報をまだ取得できていません（フィード反映待ち）。危険という意味ではありません。">最新/EOL情報の取得待ち</span>}
-                      {(r.status === 'eol' || r.status === 'outdated') && (
-                        osm
-                          ? <Link href={os?.sid ? `/systems/${os.sid}` : `/hosts/${h.id}`} className="ml-auto text-[11px] text-accent">OS更新で対処 →</Link>
-                          : <span className="ml-auto text-[11px] text-muted">共有ホスティング：コントロールパネルで更新</span>
-                      )}
+                      {(r.status === 'eol' || r.status === 'outdated') && <Link href={`/hosts/${h.id}/software/${r.product}`} className="ml-auto text-[11px] text-accent">対処方法 →</Link>}
                     </div>
-                  )); })()}
+                  ))}
                   {envList.filter((e) => Number(e.k) + Number(e.c) + Number(e.hi) > 0).map((e) => (
                     <div key={e.id} className="mb-1 flex flex-wrap items-center gap-2 border-l-2 border-indigo-300 pl-3 py-1">
                       <Link href={`/systems/${e.id}`} className="font-medium text-accent">実行環境：<Masked kind="system">{e.name}</Masked></Link>

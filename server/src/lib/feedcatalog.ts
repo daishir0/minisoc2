@@ -57,6 +57,11 @@ export const DATASETS: FeedDataset[] = [
     search: ['slug', 'cve', 'title'], order: 'cvss DESC NULLS LAST',
   },
   {
+    key: 'runtime', label: 'サーバーソフトのリリース/EOL（PHP ほか）', desc: 'php/python/node/apache/nginx/mysql 等の系列ごとの最新リリースとサポート期限。「最新未満」「EOL」の判定に使用。', source: 'endoflife.date（EOL日）＋ php.net 公式リリース（PHPの最新版は即時反映）・日次/6時間', table: 'runtime_releases', timeCol: 'fetched_at',
+    cols: [{ field: 'product', label: '製品', kind: 'mono' }, { field: 'cycle', label: '系列', kind: 'mono' }, { field: 'latest', label: '最新版', kind: 'mono' }, { field: 'eol', label: 'EOL(サポート終了)', kind: 'text' }, { field: 'support', label: 'サポート期限', kind: 'text' }, { field: 'fetched_at', label: '取得', kind: 'datetime' }],
+    search: ['product', 'cycle', 'latest'], order: 'product ASC, fetched_at DESC NULLS LAST',
+  },
+  {
     key: 'cve-lookups', label: 'CVE照会キャッシュ', desc: '🔎 で外部照会（NVD/GHSA/Ubuntu）した結果のキャッシュ。', source: 'NVD / GitHub Advisory / Ubuntu Security を 🔎 照会した結果のキャッシュ・照会時', table: 'cve_lookups', timeCol: 'fetched_at',
     cols: [{ field: 'cve', label: 'CVE', kind: 'mono' }, { field: 'fetched_at', label: '照会', kind: 'datetime' }],
     search: ['cve'], order: 'fetched_at DESC NULLS LAST',
