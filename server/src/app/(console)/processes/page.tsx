@@ -1,6 +1,7 @@
+import Link from 'next/link';
 import { AssetTabs } from '@/components/AssetTabs';
 import { HostSubTabs } from '@/components/HostSubTabs';
-import { Card } from '@/components/ui';
+import { Card, ago } from '@/components/ui';
 import { Masked } from '@/components/Mask';
 import { AlertFocus } from '@/components/AlertFocus';
 import { ProcessDashboard } from '@/components/ProcessDashboard';
@@ -34,6 +35,19 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
     `SELECT a.suppress_key, a.label, h.name AS host, a.created_at
        FROM proc_ack a LEFT JOIN hosts h ON h.id=a.host_id
       ${hostOk ? 'WHERE a.host_id=$1' : ''} ORDER BY a.created_at DESC`, hostOk ? [hostOk] : []);
+  // Fleet roll-up for the "全ホスト" view: one row per host with its latest process snapshot (count /
+  // peak CPU / peak RSS / last scan) and its open process-alert count. Each links to the per-host detail.
+  const fleet = hostOk ? [] : await q<{ id: string; name: string; kind: string; last_scan: Date; procs: string; max_cpu: number; max_rss_kb: string; alerts: string }>(
+    `WITH latest AS (SELECT host_id, max(scanned_at) AS last_scan FROM host_proc GROUP BY host_id)
+     SELECT h.id, h.name, h.kind, l.last_scan,
+       (SELECT count(*) FROM host_proc p WHERE p.host_id=h.id AND p.scanned_at=l.last_scan) AS procs,
+       (SELECT max(p.cpu) FROM host_proc p WHERE p.host_id=h.id AND p.scanned_at=l.last_scan) AS max_cpu,
+       (SELECT max(p.rss_kb) FROM host_proc p WHERE p.host_id=h.id AND p.scanned_at=l.last_scan) AS max_rss_kb,
+       (SELECT count(*) FROM alerts a WHERE a.host_id=h.id AND a.kind='proc' AND a.status='open') AS alerts
+     FROM hosts h JOIN latest l ON l.host_id=h.id
+     WHERE NOT h.disabled
+     ORDER BY (SELECT count(*) FROM alerts a WHERE a.host_id=h.id AND a.kind='proc' AND a.status='open') DESC, h.name`);
+  const fmtRss = (kb: number) => { const mb = Math.round(kb / 1024); return mb >= 1024 ? (mb / 1024).toFixed(1) + 'GB' : mb + 'MB'; };
 
   return (
     <>
@@ -49,9 +63,31 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
       <Card title="プロセス監視">
         {hosts.length === 0
           ? <p className="text-sm text-muted">プロセスのスナップショットはまだありません（エージェントの次回収集で表示されます）。</p>
-          : (<>
+          : hostOk
+          ? (<>
               <p className="mb-3 text-xs text-muted">各ホストの ps を定期取得し、メモリ・CPUの推移を同一PID単位で追跡。怪しいプロセス（一時ディレクトリ実行・削除済みexe・リバースシェル・マイナー・CPU張り付き・メモリリーク）は「脅威」にも上がります。</p>
-              <ProcessDashboard hosts={hosts} host={hostOk ?? hosts[0]?.id ?? ''} />
+              <ProcessDashboard hosts={hosts} host={hostOk} />
+            </>)
+          : (<>
+              <p className="mb-3 text-xs text-muted">全ホストの最新プロセススナップショットの俯瞰です。ホストを選ぶと、そのホストの ps 一覧・メモリ/CPU推移・PID別トレンドなど詳細を表示します。不審プロセスは「脅威」にも上がります。</p>
+              <div className="overflow-x-auto">
+                <table className="tbl text-sm">
+                  <thead><tr className="text-left"><th>ホスト</th><th className="text-right">プロセス数</th><th className="text-right">最大CPU</th><th className="text-right">最大RSS</th><th className="text-right">不審</th><th>最終スキャン</th><th></th></tr></thead>
+                  <tbody>
+                    {fleet.map((f) => (
+                      <tr key={f.id} className={Number(f.alerts) > 0 ? 'bg-red-50 dark:bg-red-950/30' : ''}>
+                        <td><Link href={`/processes?host=${f.id}`} className="font-medium text-accent"><Masked kind="host">{f.name}</Masked></Link> <span className="text-xs text-muted">{f.kind}</span></td>
+                        <td className="text-right tabular-nums">{Number(f.procs).toLocaleString()}</td>
+                        <td className="text-right tabular-nums">{Math.round(f.max_cpu)}%</td>
+                        <td className="text-right tabular-nums">{fmtRss(Number(f.max_rss_kb))}</td>
+                        <td className={`text-right tabular-nums ${Number(f.alerts) > 0 ? 'font-bold text-red-600' : 'text-muted'}`}>{f.alerts}</td>
+                        <td className="whitespace-nowrap text-xs text-muted">{f.last_scan ? ago(f.last_scan) : '—'}</td>
+                        <td className="whitespace-nowrap text-right"><Link href={`/processes?host=${f.id}`} className="text-xs text-accent">開く →</Link></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </>)}
       </Card>
 
