@@ -10,6 +10,7 @@ import { InlineEdit } from '@/components/InlineEdit';
 import { PullTestButton } from '@/components/PullTestButton';
 import { PendingButton } from '@/components/PendingButton';
 import { AgentConfigCard, type AgentConfig } from '@/components/AgentConfigCard';
+import { ScanScopeEditor } from '@/components/ScanScopeEditor';
 import { ConfirmCollect } from '@/components/ConfirmCollect';
 import { StackBadge } from '@/components/StackBadge';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
@@ -119,14 +120,23 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
         </form>
       </Card>
 
-      <Card title={`プロジェクト（登録済み ${registered.length}／未登録の候補 ${candidates.length}）`}
+      <Card title={`脆弱性・SBOM：スキャン範囲と監視プロジェクト（登録済み ${registered.length}／候補 ${candidates.length}）`}
         right={pull ? (
           <form action={pollPullNow}><input type="hidden" name="id" value={h.id} />
             <PendingButton className="btn-ghost text-xs" pendingText="収集中…（十数秒）">🔄 サーバーを再スキャンして候補を更新</PendingButton>
           </form>
         ) : undefined}>
+        {!pull && h.agent_config && (
+          <div className="mb-4 space-y-2 rounded border border-line p-3">
+            <h3 className="text-sm font-semibold">① スキャン範囲（どこを漁るか）</h3>
+            <p className="text-xs text-muted">ここに含めたディレクトリを漁って、下の「見つかったプロジェクト」を検出します。広すぎると重くなるので「除外」で絞ります。</p>
+            <ScanScopeEditor scanPaths={h.agent_config.scanPaths ?? []} skipDirs={h.agent_config.skipDirs ?? []} hostId={h.id} online={wsOnline} />
+          </div>
+        )}
+        <h3 className="text-sm font-semibold">② 見つかったプロジェクト</h3>
         <p className="mb-3 text-sm text-muted">
-          評価（SBOM・脆弱性・改ざん検知）は<b>登録済みプロジェクトだけ</b>に対して行います。未登録の候補は{pull ? 'SSH収集' : 'エージェントのスキャン'}から自動検出したものです。内容を確認して登録してください。
+          {!pull && h.agent_config ? '①の範囲から自動検出されたものです。' : `${pull ? 'SSH収集' : 'エージェントのスキャン'}から自動検出したものです。`}
+          評価（SBOM・脆弱性・改ざん検知）は<b>登録済みだけ</b>に対して行います。候補は内容を確認して「登録」すると評価対象になります。
           {pull && <><br />サーバー側でフォルダをアーカイブ・追加した後は、右上の「再スキャン」で候補を最新化できます（接続と収集に十数秒かかります）。</>}
           <Link href={`/systems/new?host=${h.id}`} className="ml-1 text-accent">手動でプロジェクトを追加</Link>
         </p>
@@ -185,8 +195,8 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
         </Card>
       )}
       {!pull && h.agent_config && (
-        <div id="aide" className="scroll-mt-20"><Card title="エージェント設定・操作">
-          <p className="mb-3 text-sm text-muted">スキャン対象・改ざん監視・ログ・収集間隔を<b>この画面で変更できます</b>。保存すると<b>再認証のうえエージェントへ配布</b>され、エージェントが（接続中なら即座に）振る舞いを変えます。</p>
+        <div id="aide" className="scroll-mt-20"><Card title="エージェント設定（改ざん監視・ログ・更新）">
+          <p className="mb-3 text-sm text-muted">ファイル改ざん監視・ログ収集・収集間隔・エージェント更新を<b>この画面で変更できます</b>（脆弱性スキャンの範囲は上の「脆弱性・SBOM」で）。保存すると<b>再認証のうえエージェントへ配布</b>され、エージェントが（接続中なら即座に）振る舞いを変えます。</p>
           <AgentConfigCard cfg={h.agent_config} version={h.agent_version} latest={agentLatest} intervalHours={h.agent_meta?.intervalHours} hostId={h.id} online={wsOnline} />
         </Card></div>
       )}

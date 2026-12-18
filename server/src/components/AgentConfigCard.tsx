@@ -14,8 +14,6 @@ export interface AgentConfig {
 export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, online }: {
   cfg: AgentConfig; version: string; latest: string; intervalHours?: number; hostId: string; online: boolean;
 }) {
-  const [scan, setScan] = useState(cfg.scanPaths.join('\n'));
-  const [skip, setSkip] = useState((cfg.skipDirs ?? []).join('\n'));
   const [aide, setAide] = useState((cfg.aidePaths ?? []).join('\n'));
   const [aideEx, setAideEx] = useState((cfg.aideExcludes ?? []).join('\n'));
   const [logs, setLogs] = useState((cfg.logFiles ?? []).join('\n'));
@@ -32,7 +30,6 @@ export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, o
   const submit = () => start(async () => {
     const fd = new FormData();
     fd.set('id', hostId);
-    fd.set('scanPaths', scan); fd.set('skipDirs', skip);
     fd.set('aidePaths', aide); fd.set('aideExcludes', aideEx);
     fd.set('logFiles', logs);
     fd.set('journal', journal ? 'on' : 'off'); fd.set('aide', aideOn ? 'on' : 'off');
@@ -71,22 +68,14 @@ export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, o
       <div>
         <h3 className="mb-1 text-xs font-semibold text-muted">現在の設定（エージェントが報告）</h3>
         <dl className={row}>
-          <dt className="text-muted">スキャン対象</dt><dd className="break-all font-mono text-xs">{cfg.scanPaths.join('  ') || '（なし）'}</dd>
           <dt className="text-muted">改ざん監視</dt><dd className="break-all font-mono text-xs">{cfg.aide ? (cfg.aidePaths?.join('  ') || '（既定）') : '無効'}</dd>
           <dt className="text-muted">ログ収集</dt><dd className="break-all font-mono text-xs">{cfg.journal ? 'journald + ' : ''}{cfg.logFiles?.join('  ') || '（ファイルなし）'}</dd>
           <dt className="text-muted">収集間隔</dt><dd>{intervalHours ? `${intervalHours} 時間ごと` : '不明'}</dd>
         </dl>
       </div>
 
-      {/* editor: two purposes, clearly separated */}
+      {/* editor: file-integrity + logs (scan scope lives in the unified 脆弱性・SBOM card) */}
       <div className="space-y-4">
-        <div className="space-y-2 rounded border border-line p-3">
-          <h3 className="text-sm font-semibold">🔍 脆弱性・SBOMスキャン</h3>
-          <p className="text-xs text-muted">「どんな部品（パッケージ）が入っているか」を棚卸しし、脆弱性照合する<b>対象範囲</b>です。</p>
-          <label className="block text-xs text-muted">対象ディレクトリ（改行区切り）<textarea className={ta} rows={2} value={scan} onChange={(e) => setScan(e.target.value)} placeholder={'/home/user/app'} /></label>
-          <label className="block text-xs text-muted">除外する<b>ディレクトリ名</b>（名前で一致。例：node_modules, outputs, .git）<textarea className={ta} rows={2} value={skip} onChange={(e) => setSkip(e.target.value)} placeholder={'node_modules\noutputs'} /></label>
-        </div>
-
         <div className="space-y-2 rounded border border-line p-3">
           <h3 className="text-sm font-semibold">🛡 ファイル改ざん監視</h3>
           <p className="text-xs text-muted">「ファイルが書き換わっていないか」をハッシュで検知する<b>対象範囲</b>です（スキャンとは別目的）。</p>
