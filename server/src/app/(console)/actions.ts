@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { disableTotp, enableTotp, getTotp, requireUser, startTotpSecret, addUser as authAddUser, deleteUser as authDeleteUser, resetUserPassword as authResetPw, changeUserEmail as authChangeEmail, countUsers } from '@/lib/auth';
 import { deletePasskey as authDeletePasskey, renamePasskey as authRenamePasskey } from '@/lib/webauthn';
 import { verifyTotp } from '@/lib/totp';
-import { pollPull, safePath } from '@/lib/pullssh';
+import { pollPull, safePath, DEFAULT_AIDE_EXCLUDES } from '@/lib/pullssh';
 import { recordEvent } from '@/lib/events';
 import { q, q1 } from '@/lib/db';
 import { sendMail } from '@/lib/mail';
@@ -150,9 +150,9 @@ export async function addPullHost(_: Result, fd: FormData): Promise<Result> {
   const id = randomUUID();
   await q("INSERT INTO hosts(id, name, hostname, token_hash, kind, platform, os_id) VALUES ($1,$2,$3,$4,'pull','linux','')", [id, name, sshHost, sha256hex(randomToken())]);
   await q(
-    `INSERT INTO pull_targets(host_id, ssh_host, ssh_port, ssh_user, auth, secret_enc, passphrase_enc, scan_paths, log_globs)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [id, sshHost, port, sshUser, auth, encryptPassword(secret), passphrase ? encryptPassword(passphrase) : '', scanPaths, logGlobs],
+    `INSERT INTO pull_targets(host_id, ssh_host, ssh_port, ssh_user, auth, secret_enc, passphrase_enc, scan_paths, log_globs, aide_excludes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [id, sshHost, port, sshUser, auth, encryptPassword(secret), passphrase ? encryptPassword(passphrase) : '', scanPaths, logGlobs, DEFAULT_AIDE_EXCLUDES],
   );
   await opsEvent(`プル型ホスト「${name}」を登録（${sshUser}@${sshHost}）`, id);
   // Register only; the client then runs the connection test with live progress via the SSE endpoint

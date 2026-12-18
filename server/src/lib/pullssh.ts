@@ -35,6 +35,11 @@ export function safePath(p: string): boolean {
   return /^[A-Za-z0-9._/*~-]{1,512}$/.test(p) && !p.includes('..');
 }
 
+// Default file-integrity excludes pre-filled on a new pull host (editable in 設定). On top of the built-in
+// node_modules/.git/vendor prune, these drop high-churn generated dirs (framework caches, sessions, logs,
+// tmp) that otherwise flood the diff with noise. Generic/portable (EC-CUBE var/cache, WordPress cache, …).
+export const DEFAULT_AIDE_EXCLUDES = ['**/cache', '**/var/cache', '**/sessions', '**/var/log', '**/tmp', '**/.cache'];
+
 const LOCK_MAX = 400;              // lockfiles
 const FILE_MAX = 4 * 1024 * 1024;  // bytes per lockfile
 const LOG_CHUNK = 8 * 1024 * 1024; // bytes read per log file per poll
