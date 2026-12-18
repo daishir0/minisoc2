@@ -69,17 +69,19 @@ export default async function IntegrityPage({ searchParams }: { searchParams: Pr
         >
           <ul className="divide-y divide-line text-sm">
             {impRows.map((d, i) => (
-              <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
-                <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev]}`}>{SEV_LABEL[d.sev]}</span>
-                <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
-                <span className="whitespace-nowrap text-[11px] text-muted">{d.day}</span>
-                <Link href={`/integrity?host=${d.host_id}&range=${range}&day=${d.day}&area=${encodeURIComponent(pathArea(d.path))}`} scroll={false} className="text-xs text-accent"><Masked kind="host">{d.host}</Masked></Link>
-                <span className="min-w-0 flex-1 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></span>
-                <span className="whitespace-nowrap font-mono text-[11px] text-muted">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
-                <form action={ackFileChange} className="shrink-0">
-                  <input type="hidden" name="day" value={d.day} /><input type="hidden" name="host_id" value={d.host_id} /><input type="hidden" name="path" value={d.path} />
-                  <button className="btn-ghost">確認済み</button>
-                </form>
+              <li key={i} className="py-1.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev]}`}>{SEV_LABEL[d.sev]}</span>
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
+                  <span className="whitespace-nowrap text-[11px] text-muted">{d.day}</span>
+                  <Link href={`/integrity?host=${d.host_id}&range=${range}&day=${d.day}&area=${encodeURIComponent(pathArea(d.path))}`} scroll={false} className="text-xs text-accent"><Masked kind="host">{d.host}</Masked></Link>
+                  <span className="hidden font-mono text-[11px] text-muted sm:inline">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
+                  <form action={ackFileChange} className="ml-auto shrink-0">
+                    <input type="hidden" name="day" value={d.day} /><input type="hidden" name="host_id" value={d.host_id} /><input type="hidden" name="path" value={d.path} />
+                    <button className="btn-ghost text-xs">確認済み</button>
+                  </form>
+                </div>
+                <div className="mt-0.5 line-clamp-2 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></div>
               </li>
             ))}
           </ul>
@@ -232,16 +234,18 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
             </p>
             <ul className="mb-3 divide-y divide-line text-sm">
               {detail.map((d, i) => (
-                <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev]}`}>{SEV_LABEL[d.sev]}</span>
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
-                  <span className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{CATEGORY_LABEL[pathCategory(d.path)]}</span>
-                  <span className="min-w-0 flex-1 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></span>
-                  <span className="whitespace-nowrap font-mono text-[11px] text-muted">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
-                  <form action={ackFileChange} className="shrink-0">
-                    <input type="hidden" name="day" value={d.day} /><input type="hidden" name="host_id" value={hostId} /><input type="hidden" name="path" value={d.path} />
-                    <button className="btn-ghost text-xs">確認済み</button>
-                  </form>
+                <li key={i} className="py-1.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] ${SEV_CLS[d.sev]}`}>{SEV_LABEL[d.sev]}</span>
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] ${KIND_CLS[d.kind] ?? 'bg-bg text-muted'}`}>{KIND_LABEL[d.kind] ?? d.kind}</span>
+                    <span className="hidden rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted sm:inline-block">{CATEGORY_LABEL[pathCategory(d.path)]}</span>
+                    <span className="hidden font-mono text-[11px] text-muted sm:inline">{changeText(d.kind, d.old_sha, d.new_sha)}</span>
+                    <form action={ackFileChange} className="ml-auto shrink-0">
+                      <input type="hidden" name="day" value={d.day} /><input type="hidden" name="host_id" value={hostId} /><input type="hidden" name="path" value={d.path} />
+                      <button className="btn-ghost text-xs">確認済み</button>
+                    </form>
+                  </div>
+                  <div className="mt-0.5 line-clamp-2 break-all font-mono text-xs"><MaskFree>{d.path}</MaskFree></div>
                 </li>
               ))}
             </ul>
