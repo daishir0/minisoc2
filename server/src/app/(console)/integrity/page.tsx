@@ -97,26 +97,29 @@ export default async function IntegrityPage({ searchParams }: { searchParams: Pr
 }
 
 async function FleetView(hosts: { id: string; name: string; kind: string }[]) {
-  const stat = await q<{ id: string; files: string; baseline_at: Date | null; unacked: string; last_change: Date | null; important: boolean | null }>(
-    `SELECT h.id, (SELECT count(*) FROM host_file_baseline b WHERE b.host_id=h.id) AS files, h.file_baseline_at AS baseline_at,
+  const stat = await q<{ id: string; files: string; last_check: Date | null; unacked: string; last_change: Date | null; important: boolean | null }>(
+    `SELECT h.id, (SELECT count(*) FROM host_file_baseline b WHERE b.host_id=h.id) AS files,
+       (SELECT max(received_at) FROM reports r WHERE r.host_id=h.id) AS last_check,
        (SELECT count(*) FROM host_file_day d WHERE d.host_id=h.id AND d.sev='critical' AND d.acked_at IS NULL AND d.day > current_date - 30) AS unacked,
        ce.last_change, ce.important
      FROM hosts h
      LEFT JOIN LATERAL (SELECT ts AS last_change, important FROM change_events e WHERE e.host_id=h.id AND e.kind='host_state' AND e.title LIKE '%監視ファイル%' ORDER BY ts DESC LIMIT 1) ce ON true
      WHERE NOT h.disabled ORDER BY h.name`);
   const byId = new Map(stat.map((s) => [s.id, s]));
+  const fresh = (d: Date | null) => d != null && Date.now() - new Date(d).getTime() < 26 * 3600_000; // within a daily cadence
   return (
     <Card title="ホストを選んでください（ファイル改ざんの日次トリアージ）">
-      <p className="mb-3 text-sm text-muted">上の「ホスト」からホストを選ぶと、そのホストの<b>領域×日ヒートマップ</b>が開き、日ごと・パス領域ごとの変化をたどって調査（READ-ONLYプロンプト）できます。各ホストは自分のベースラインと比較されます。</p>
-      <table className="tbl"><thead><tr><th>ホスト</th><th>種別</th><th>監視ファイル</th><th>未確認重大</th><th>ベースライン確定</th><th>最後の変化</th></tr></thead><tbody>
+      <p className="mb-2 text-sm text-muted">上の「ホスト」からホストを選ぶと、そのホストの<b>領域×日ヒートマップ</b>が開き、日ごと・パス領域ごとの変化をたどって調査（READ-ONLYプロンプト）できます。</p>
+      <p className="mb-3 text-xs text-muted">※「最終チェック」が新しければ検知は正常です。<b>「最後の変化」が数日前でも、最終チェックが新しければ＝その間に変化が無かった（正常）</b>という意味で、検知が止まっているわけではありません。</p>
+      <table className="tbl"><thead><tr><th>ホスト</th><th>種別</th><th>監視ファイル</th><th>最終チェック</th><th>最後の変化</th><th>未確認重大</th></tr></thead><tbody>
         {hosts.map((h) => { const s = byId.get(h.id); return (
           <tr key={h.id}>
             <td><Link href={`/integrity?host=${h.id}`} className="text-accent"><Masked kind="host">{h.name}</Masked></Link></td>
             <td className="text-xs text-muted">{h.kind === 'pull' ? 'プル型' : 'エージェント'}</td>
             <td>{Number(s?.files) ? Number(s?.files).toLocaleString() : <span className="text-muted">未確定</span>}</td>
+            <td className="whitespace-nowrap text-xs" title="最後に収集して差分照合した時刻。新しければ検知は正常に動いています。">{s?.last_check ? <span className={fresh(s.last_check) ? 'text-green-600' : 'text-orange-500'}>{ago(s.last_check)}{fresh(s.last_check) ? '' : '（遅延）'}</span> : <span className="text-muted">なし</span>}</td>
+            <td className="whitespace-nowrap text-xs">{s?.last_change ? <span className={s.important ? 'text-red-600' : 'text-muted'}>{ago(s.last_change)}{s.important ? '（重要）' : ''}</span> : <span className="text-muted">変化なし</span>}</td>
             <td>{Number(s?.unacked) ? <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">{s?.unacked}</span> : <span className="text-muted">0</span>}</td>
-            <td className="text-xs text-muted">{s?.baseline_at ? iso(s.baseline_at) : '-'}</td>
-            <td className="text-xs">{s?.last_change ? <span className={s.important ? 'text-red-600' : 'text-muted'}>{ago(s.last_change)}{s.important ? '（重要）' : ''}</span> : <span className="text-muted">なし</span>}</td>
           </tr>
         ); })}
       </tbody></table>
@@ -210,7 +213,7 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
           <span className="font-medium text-fg"><Masked kind="host">{name}</Masked></span>
           <span>{hrow.kind === 'pull' ? 'プル型' : 'エージェント'}</span>
           <span>監視 {Number(hrow.files).toLocaleString()} ファイル</span>
-          <span>基点 {hrow.baseline_at ? iso(hrow.baseline_at) : '-'}</span>
+          <span title="改ざん監視を開始した日。ベースラインは収集ごとに自動更新されるため、これは監視の開始時点です。">監視開始 {hrow.baseline_at ? iso(hrow.baseline_at) : '-'}</span>
           <span>最終収集 {hrow.last_collect ? `${iso(hrow.last_collect)}（${ago(hrow.last_collect)}）` : '-'}</span>
           {Number(hrow.unacked) > 0 && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">未確認重大 {hrow.unacked}</span>}
           {live.length > 0 && <span className="text-amber-600 dark:text-amber-400">本日の未確定差分 {live.length}件（基点以降）</span>}
