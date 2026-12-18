@@ -7,7 +7,7 @@ import { Card, ago } from '@/components/ui';
 import { FileHeatmap, type HeatCell } from '@/components/FileHeatmap';
 import { PromptPicker, type PickRow } from '@/components/PromptPicker';
 import { q } from '@/lib/db';
-import { pathArea, pathCategory, pathSeverity, CATEGORY_LABEL } from '@/lib/fileintegrity';
+import { pathArea, pathCategory, CATEGORY_LABEL } from '@/lib/fileintegrity';
 import { ackFileChange } from '../actions';
 
 // File-integrity: host-first. Pick a host (3rd-level HostSubTabs, ?host=) → an area×day heatmap of that
@@ -143,22 +143,57 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
     `SELECT to_char(day,'YYYY-MM-DD') AS day, path, kind, sev, old_sha, new_sha
      FROM host_file_day WHERE host_id=$1 AND day > current_date - ${range} ORDER BY day`, [hostId]);
 
-  // Build area×day cells + the ordered area/day axes.
-  const cells: Record<string, Record<string, HeatCell>> = {};
-  const areaSet = new Set<string>();
+  // Rows follow the user's CONFIGURED watch directories (agent: agent_config.aidePaths; pull:
+  // pull_targets.aide_paths). Every configured dir is shown (even with 0 changes), a change is assigned to
+  // its longest-matching dir, and anything outside them (e.g. the always-on SSH/cron default set) goes to an
+  // "others" row. If no absolute dirs are configured (e.g. shared hosting with ~-relative paths), fall back
+  // to the legacy semantic-area rows so the view still works.
+  const cfgRow = (await q<{ dirs: string[] | null }>(
+    `SELECT CASE WHEN h.kind='pull' THEN pt.aide_paths
+            ELSE (SELECT array_agg(x) FROM jsonb_array_elements_text(h.agent_config->'aidePaths') x) END AS dirs
+     FROM hosts h LEFT JOIN pull_targets pt ON pt.host_id=h.id WHERE h.id=$1`, [hostId]))[0];
+  const watchDirs = [...new Set((cfgRow?.dirs ?? []).map((d) => (d ?? '').replace(/\/+$/, '')).filter(Boolean))];
+  const usableDirs = watchDirs.filter((d) => d.startsWith('/')).sort((a, b) => b.length - a.length); // longest-first
+  const dirMode = usableDirs.length > 0;
+  const OTHER = '__other__';
+  const assign = (p: string) => usableDirs.find((d) => p === d || p.startsWith(d + '/')) ?? OTHER;
+  const subOf = (p: string, dir: string) => {
+    if (dir === OTHER) { const seg = p.replace(/^\/+/, '').split('/'); return seg.length ? '/' + seg[0] : p; }
+    const rel = p.slice(dir.length).replace(/^\/+/, '');
+    return rel ? rel.split('/')[0] : '(直下)';
+  };
+  const topCells: Record<string, Record<string, HeatCell>> = {};
+  const subCells: Record<string, Record<string, Record<string, HeatCell>>> = {};
+  const subSeen: Record<string, Set<string>> = {};
   const dayTotals: Record<string, { total: number; exelib: number }> = {};
+  const bump = (store: Record<string, HeatCell>, day: string, sev: string, sens: boolean) => {
+    const cur = store[day] ?? { n: 0, sev: 'low', sens: false };
+    cur.n++; if (SEV_RANK[sev] < SEV_RANK[cur.sev]) cur.sev = sev; if (sens) cur.sens = true; store[day] = cur;
+  };
   for (const r of rows) {
-    const area = pathArea(r.path);
-    areaSet.add(area);
-    const c = (cells[area] ??= {});
-    const cur = c[r.day] ?? { n: 0, sev: 'low' };
-    cur.n++;
-    if (SEV_RANK[r.sev] < SEV_RANK[cur.sev]) cur.sev = r.sev;
-    c[r.day] = cur;
+    const cat = pathCategory(r.path);
+    const sens = cat === 'identity' || cat === 'persistence';
+    if (dirMode) {
+      const dir = assign(r.path);
+      bump((topCells[dir] ??= {}), r.day, r.sev, sens);
+      const sk = subOf(r.path, dir);
+      bump(((subCells[dir] ??= {})[sk] ??= {}), r.day, r.sev, sens);
+      (subSeen[dir] ??= new Set()).add(sk);
+    } else {
+      bump((topCells[pathArea(r.path)] ??= {}), r.day, r.sev, sens);
+    }
+    const a = pathArea(r.path);
     const dt = (dayTotals[r.day] ??= { total: 0, exelib: 0 });
-    dt.total++; if (area === 'bin' || area === 'sbin' || area === 'lib') dt.exelib++;
+    dt.total++; if (a === 'bin' || a === 'sbin' || a === 'lib') dt.exelib++;
   }
-  const areas = [...AREA_ORDER.filter((a) => areaSet.has(a)), ...[...areaSet].filter((a) => !AREA_ORDER.includes(a)).sort()];
+  // Row order + labels + expandable sub-rows.
+  const rowKeys: string[] = dirMode
+    ? [...new Set(watchDirs.filter((d) => d.startsWith('/'))), ...(topCells[OTHER] ? [OTHER] : [])]
+    : (() => { const s = new Set(Object.keys(topCells)); return [...AREA_ORDER.filter((a) => s.has(a)), ...[...s].filter((a) => !AREA_ORDER.includes(a)).sort()]; })();
+  const rowLabels: Record<string, string> = {};
+  for (const k of rowKeys) rowLabels[k] = k === OTHER ? '（監視対象外：SSH鍵/cron 等の既定領域）' : k;
+  const subKeys: Record<string, string[]> = {};
+  for (const k of Object.keys(subSeen)) subKeys[k] = [...subSeen[k]].sort();
   // Day axis: the last `range` calendar days (so an empty grid still reads as a timeline).
   const days: string[] = [];
   for (let i = range - 1; i >= 0; i--) days.push(new Date(Date.now() - i * 86400_000).toISOString().slice(0, 10));
@@ -179,9 +214,17 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
   // host view we deliberately do NOT auto-open the newest day — the per-day file list is heavy, so we show
   // just the heatmap and let the user tap a day/cell to load that day's diff.
   const curDay = selDay;
-  // Detail for the selected day — all areas by default, narrowed when an area cell was tapped.
+  // Detail for the selected day — all rows by default, narrowed when a directory cell (area=<dir>), a
+  // sub-directory cell (area=<dir>|<subkey>), or a legacy area cell was tapped.
+  const matchArea = (p: string): boolean => {
+    if (!selArea) return true;
+    if (!dirMode) return pathArea(p) === selArea;
+    if (selArea.includes('|')) { const [dir, sk] = selArea.split('|'); return assign(p) === dir && subOf(p, dir) === sk; }
+    return assign(p) === selArea;
+  };
+  const selLabel = !selArea ? '' : selArea === OTHER ? '監視対象外' : selArea.includes('|') ? selArea.replace('|', ' ／ ') : selArea;
   const detail = curDay
-    ? rows.filter((r) => r.day === curDay && (!selArea || pathArea(r.path) === selArea))
+    ? rows.filter((r) => r.day === curDay && matchArea(r.path))
         .sort((a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev] || a.path.localeCompare(b.path))
     : [];
   const pick: PickRow[] = detail.map((d, i) => ({
@@ -202,7 +245,7 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
   return (
     <>
       <Card
-        title={`領域×日ヒートマップ（直近${range}日）`}
+        title={`${dirMode ? '監視ディレクトリ' : '領域'}×日ヒートマップ（直近${range}日）`}
         right={
           <div className="flex items-center gap-2 text-xs">
             <div className="flex items-center gap-1.5">
@@ -221,22 +264,25 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
           {Number(hrow.unacked) > 0 && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">未確認重大 {hrow.unacked}</span>}
           {live.length > 0 && <span className="text-amber-600 dark:text-amber-400">本日の未確定差分 {live.length}件（基点以降）</span>}
         </div>
-        {rows.length === 0
+        {rows.length === 0 && !dirMode
           ? <p className="text-sm text-green-600">✅ 直近{range}日、このホストで記録された日次のファイル変化はありません。{stale ? `（最終収集 ${iso(hrow.last_collect!)}・以降は未収集）` : ''}</p>
           : (<>
-              <p className="mb-2 text-xs text-muted">行＝パス領域（認証情報・永続化などの機微な領域は分離）、列＝日。<b>日（列見出し）をタップするとその日の全差分</b>、セルをタップするとその日・その領域の差分を下に表示します。</p>
-              <FileHeatmap host={hostId} range={range} areas={areas} days={days} cells={cells} maintDays={maintDays} sel={{ day: curDay, area: selArea }} />
+              <p className="mb-2 text-xs text-muted">{dirMode
+                ? <>行＝<b>設定した監視ディレクトリ</b>（変化ゼロも表示・<b>▸で配下の内訳を展開</b>）、列＝日。<b>日かセルをタップ</b>でその日の差分を下に表示。セル右上の<span className="text-red-600">赤点</span>＝認証/永続化の変化。</>
+                : <>行＝パス領域（認証情報・永続化などの機微な領域は分離）、列＝日。<b>日（列見出し）をタップするとその日の全差分</b>、セルをタップするとその日・その領域の差分を下に表示します。</>}</p>
+              {rows.length === 0 && <p className="mb-2 text-sm text-green-600">✅ 直近{range}日、記録された変化はありません（下は設定中の監視ディレクトリ）。</p>}
+              <FileHeatmap host={hostId} range={range} days={days} rows={rowKeys} labels={rowLabels} topCells={topCells} subKeys={subKeys} subCells={subCells} maintDays={maintDays} sel={{ day: curDay, area: selArea }} />
             </>)}
       </Card>
 
       {curDay && (
-        <Card title={`${curDay}${selArea ? ` ・ ${selArea}` : ' ・ 全領域'} の変化（${detail.length}件）`}>
-          {detail.length === 0 ? <p className="text-sm text-muted">この日{selArea ? '・領域' : ''}の変化はありません。</p> : (<>
+        <Card title={`${curDay}${selLabel ? ` ・ ${selLabel}` : ' ・ 全体'} の変化（${detail.length}件）`}>
+          {detail.length === 0 ? <p className="text-sm text-muted">この日{selArea ? '・この範囲' : ''}の変化はありません。</p> : (<>
             <p className="mb-2 text-xs">
               <span className="text-muted">この日の更新相関：</span>
               <span className={/確定|候補/.test(maintLabel(curDay)) ? 'font-medium text-emerald-600 dark:text-emerald-400' : 'font-medium text-amber-600 dark:text-amber-400'}>{maintLabel(curDay)}</span>
               <span className="text-muted">（最終判断はホスト側 rpm -V / dnf history 等で。下のプロンプトが手順化します）</span>
-              {selArea && <Link href={`/integrity?host=${hostId}&range=${range}&day=${curDay}`} scroll={false} className="ml-2 text-accent">全領域を表示</Link>}
+              {selArea && <Link href={`/integrity?host=${hostId}&range=${range}&day=${curDay}`} scroll={false} className="ml-2 text-accent">この日の全体を表示</Link>}
             </p>
             <ul className="mb-3 divide-y divide-line text-sm">
               {detail.map((d, i) => (
