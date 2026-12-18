@@ -130,7 +130,6 @@ export default async function HostsPage() {
                         : <span title={`新しい版 ${r.latest} が出ています（衛生情報。これ自体はCVE確証ではありません）。OSパッケージ導入なら実CVEはOSアドバイザリ経由で別途検知します。`} className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>)}
                       {r.status === 'ok' && <span className="text-[11px] text-green-600">最新</span>}
                       {r.status === 'unknown' && <span className="text-[11px] text-muted" title="このバージョンのサポート期限/最新リリース情報をまだ取得できていません（フィード反映待ち）。危険という意味ではありません。">最新/EOL情報の取得待ち</span>}
-                      {(r.status === 'eol' || r.status === 'outdated') && <Link href={`/hosts/${h.id}/software/${r.product}`} className="ml-auto text-[11px] text-accent">対処方法 →</Link>}
                     </div>
                   ))}
                   {envList.filter((e) => Number(e.k) + Number(e.c) + Number(e.hi) > 0).map((e) => (
