@@ -69,11 +69,13 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
 
       <Card title="管理">
         <div className="flex items-center gap-2 text-sm"><span className="text-muted">ホスト名：</span><InlineEdit action={hostAction} hidden={{ id: h.id, op: 'rename' }} field="name" value={h.name} editLabel="名前を変更" saveLabel="変更" inputClass="input h-8 w-56 text-sm" /></div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <form action={hostAction}><input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value="rematch" /><PendingButton className="btn-ghost" pendingText="再照合中…" >今すぐ再照合</PendingButton></form>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <form action={hostAction}><input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value="rematch" /><PendingButton className="btn-ghost" pendingText="再照合中…" >🔁 今すぐ再照合</PendingButton></form>
+          {!pull && <ConfirmCollect hostId={h.id} online={wsOnline} lastSeenAt={h.last_seen_at ? new Date(h.last_seen_at).toISOString() : null} label="⬇ 今すぐ収集" />}
           <form action={hostAction}><input type="hidden" name="id" value={h.id} /><input type="hidden" name="op" value={h.disabled ? 'enable' : 'disable'} /><button className="btn-ghost">{h.disabled ? '有効にする' : (pull ? '無効にする（収集を停止）' : '無効にする（報告を拒否）')}</button></form>
         </div>
-        <p className="mt-1 text-xs text-muted">「今すぐ再照合」＝取得済みのインベントリを使って脆弱性を今すぐ再判定します（新しく公表されたCVEや設定変更の反映に使います。ホストへは接続しません）。「無効にする」＝{pull ? 'このホストの定期収集を止めます' : 'このホストからのAPI報告を拒否します'}。</p>
+        <p className="mt-1 text-xs text-muted">どちらも<b>このホスト全体</b>に効きます。<b>🔁 今すぐ再照合</b>＝ホストに接続せず、取得済みデータを最新CVEで再判定（新CVE・設定変更の反映）。{!pull && <><b>⬇ 今すぐ収集</b>＝ホストに接続して最新を取り直す（SBOM・改ざん・ログ・プロセスすべて。接続中は数秒、未接続は次回チェックインで1回収集）。</>}「無効にする」＝{pull ? 'このホストの定期収集を止めます' : 'このホストからのAPI報告を拒否します'}。</p>
+        {!pull && <p className="mt-1 text-xs text-muted">最終チェックイン {h.last_checkin_at ? ago(h.last_checkin_at) : '未（エージェント 0.1.5 以降で対応）'}</p>}
         {!pull && (
           <>
             <div className="mt-3">
@@ -183,17 +185,6 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
         ) : <p className="text-sm text-muted">候補はありません。</p>}
       </Card>
 
-      {!pull && (
-        <Card title="今すぐ収集を要求（対処の確認）">
-          <p className="mb-2 text-sm text-muted">
-            定期収集を待たずに収集させます。<b>制御チャネル接続中なら数秒で反映</b>、未接続なら数分おきの軽量チェックインで受け取り1回だけフル収集します。対処後にこれを押すと、新しい報告が届き次第この画面が自動更新されます。
-          </p>
-          <ConfirmCollect hostId={h.id} online={wsOnline} lastSeenAt={h.last_seen_at ? new Date(h.last_seen_at).toISOString() : null} />
-          <p className="mt-2 text-xs text-muted">
-            最終チェックイン {h.last_checkin_at ? ago(h.last_checkin_at) : '未（エージェント 0.1.5 以降で対応）'}
-          </p>
-        </Card>
-      )}
       {!pull && h.agent_config && (
         <div id="aide" className="scroll-mt-20"><Card title="エージェント設定（改ざん監視・ログ・更新）">
           <p className="mb-3 text-sm text-muted">ファイル改ざん監視・ログ収集・収集間隔・エージェント更新を<b>この画面で変更できます</b>（脆弱性スキャンの範囲は上の「脆弱性・SBOM」で）。保存すると<b>再認証のうえエージェントへ配布</b>され、エージェントが（接続中なら即座に）振る舞いを変えます。</p>
