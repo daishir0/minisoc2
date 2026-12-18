@@ -7,15 +7,14 @@ import WebSocket from 'ws';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { loadConfig, saveConfig, minisoc2Home, type AgentConfig } from './config.js';
-import { killOtherWaits, writeWaitState } from './schedule.js';
+import { killOtherWaits, writeWaitState, scheduleInstall } from './schedule.js';
 
-// Only REDUCTIVE / safe fields may be set by a server-pushed config: they can narrow or disable
-// collection but can never make the agent read a new file or send file *contents*. The fields that
-// expand read scope or read contents — logFiles (sends full file text!), scanPaths, aidePaths,
-// useSudo, pin, pythonEnvs — are intentionally NOT accepted from the server; they can only be changed
-// on the host itself (SSH). This keeps the read-only, no-exfiltration boundary even if the server or
-// its signing key is compromised: the worst a bad server can do is make a host collect *less*.
-const CONFIG_FIELDS: (keyof AgentConfig)[] = ['skipDirs', 'aideExcludes', 'journal', 'aide', 'autoUpdate'];
+// A server-pushed config may set ANY collection field, including scope-expanding ones (scanPaths,
+// aidePaths, logFiles). This is deliberate and gated on the SERVER: the dashboard requires the operator
+// to RE-AUTHENTICATE (password + 2FA) before any such push is sent, so the control channel is the
+// operator's own authenticated instruction, not a blind trust of the server. The host token still
+// authenticates the channel. (`useSudo`/`pin`/`pythonEnvs` remain host-only.)
+const CONFIG_FIELDS: (keyof AgentConfig)[] = ['scanPaths', 'skipDirs', 'aidePaths', 'aideExcludes', 'logFiles', 'journal', 'aide', 'autoUpdate'];
 
 function applyConfig(payload: Record<string, unknown> | undefined): boolean {
   if (!payload) return false;
@@ -26,6 +25,13 @@ function applyConfig(payload: Record<string, unknown> | undefined): boolean {
     if (Object.prototype.hasOwnProperty.call(payload, k)) { (cfg as unknown as Record<string, unknown>)[k] = payload[k]; changed = true; }
   }
   if (changed) saveConfig(cfg);
+  // Collection interval lives in the OS scheduler (crontab), not config.json — reschedule in the
+  // background when the push carries a new interval (1..168h).
+  const iv = payload['intervalHours'];
+  if (typeof iv === 'number' && iv >= 1 && iv <= 168) {
+    scheduleInstall(join(minisoc2Home(), 'minisoc2.mjs'), Math.round(iv)).catch((e) => console.log('[wait] reschedule failed:', String(e)));
+    changed = true;
+  }
   return changed;
 }
 

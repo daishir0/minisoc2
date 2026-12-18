@@ -3,7 +3,7 @@ import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { q, q1 } from './db';
 import { decrypt, encrypt, randomToken, sha256hex } from './secrets';
-import { generateSecret } from './totp';
+import { generateSecret, verifyTotp } from './totp';
 
 const COOKIE = 'minisoc2_session';
 // Sliding expiry: a session stays valid as long as it is used at least once every IDLE_DAYS (renewed on each
@@ -87,6 +87,20 @@ export async function verifyLogin(email: string, password: string): Promise<Logi
   }
   if (!(await bcrypt.compare(password, u.password_hash))) return null;
   return { id: u.id, totpEnabled: u.totp_enabled, totpSecret: u.totp_secret ? decrypt(u.totp_secret) : '' };
+}
+
+// Re-authenticate the CURRENT session user (password + TOTP second factor if enabled). Used to gate a
+// sensitive action — e.g. pushing scope-expanding agent config — behind a fresh credential check, so a
+// stolen session / CSRF alone cannot trigger it. Returns ok=false with a message on any mismatch.
+export async function reauthenticate(password: string, totpCode: string): Promise<{ ok: boolean; error?: string }> {
+  const u = await requireUser();
+  const r = await verifyLogin(u.email, password);
+  if (!r) return { ok: false, error: 'パスワードが違います。' };
+  if (r.totpEnabled) {
+    if (!totpCode) return { ok: false, error: '認証アプリの6桁コードを入力してください。' };
+    if (!verifyTotp(r.totpSecret, totpCode)) return { ok: false, error: '認証コードが違います。' };
+  }
+  return { ok: true };
 }
 
 // --- TOTP second factor management ---

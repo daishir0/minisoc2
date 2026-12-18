@@ -186,8 +186,8 @@ export default async function HostSettings({ params }: { params: Promise<{ id: s
       )}
       {!pull && h.agent_config && (
         <div id="aide" className="scroll-mt-20"><Card title="エージェント設定・操作">
-          <p className="mb-3 text-sm text-muted">サーバーから配布できるのは<b>収集を減らす方向の設定だけ</b>（除外の追加・無効化）です。スキャン対象やログ対象、<b>改ざん検知の監視対象ディレクトリなど内容を読む設定はホスト上（SSH）でのみ</b>変更できます（下のコマンドで適用）。</p>
-          <AgentConfigCard cfg={h.agent_config} invoke={h.agent_meta?.invoke ?? ''} root={!!h.agent_meta?.root} version={h.agent_version} latest={agentLatest} intervalHours={h.agent_meta?.intervalHours} hostId={h.id} online={wsOnline} />
+          <p className="mb-3 text-sm text-muted">スキャン対象・改ざん監視・ログ・収集間隔を<b>この画面で変更できます</b>。保存すると<b>再認証のうえエージェントへ配布</b>され、エージェントが（接続中なら即座に）振る舞いを変えます。</p>
+          <AgentConfigCard cfg={h.agent_config} version={h.agent_version} latest={agentLatest} intervalHours={h.agent_meta?.intervalHours} hostId={h.id} online={wsOnline} />
         </Card></div>
       )}
       {pull && pullCfg && (

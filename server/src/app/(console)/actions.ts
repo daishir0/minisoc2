@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { randomUUID } from 'node:crypto';
-import { disableTotp, enableTotp, getTotp, requireUser, startTotpSecret, addUser as authAddUser, deleteUser as authDeleteUser, resetUserPassword as authResetPw, changeUserEmail as authChangeEmail, countUsers } from '@/lib/auth';
+import { disableTotp, enableTotp, getTotp, requireUser, reauthenticate, startTotpSecret, addUser as authAddUser, deleteUser as authDeleteUser, resetUserPassword as authResetPw, changeUserEmail as authChangeEmail, countUsers } from '@/lib/auth';
 import { deletePasskey as authDeletePasskey, renamePasskey as authRenamePasskey } from '@/lib/webauthn';
 import { verifyTotp } from '@/lib/totp';
 import { pollPull, safePath, DEFAULT_AIDE_EXCLUDES } from '@/lib/pullssh';
@@ -210,6 +210,45 @@ export async function pushAgentConfig(fd: FormData): Promise<void> {
   await q('SELECT pg_notify($1, $2)', ['agent_cmd', `${id}:config`]);
   await opsEvent('エージェント設定を配布（接続中なら即時・未接続は次回接続時）', id);
   revalidatePath(`/hosts/${id}`);
+}
+
+// Apply the FULL agent collection config from the dashboard — including scope-expanding fields
+// (scanPaths / aidePaths / logFiles) and the collection interval — and push it to the agent. Because these
+// can make the agent read new files, this is gated behind operator RE-AUTHENTICATION (password + 2FA). An
+// empty text field leaves that setting unchanged (it never blanks a setting out).
+export async function applyAgentConfig(fd: FormData): Promise<{ ok?: true; error?: string }> {
+  const u = await requireUser();
+  const id = String(fd.get('id'));
+  if (!/^[0-9a-f-]{36}$/.test(id)) return { error: '不正なホストです。' };
+  const ra = await reauthenticate(String(fd.get('reauthPassword') ?? ''), String(fd.get('reauthTotp') ?? ''));
+  if (!ra.ok) return { error: ra.error };
+  const list = (k: string): string[] | undefined => {
+    const v = fd.get(k);
+    if (v == null) return undefined;
+    const arr = String(v).split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+    return arr.length ? arr : undefined; // empty field = leave this setting unchanged
+  };
+  const onoff = (k: string): boolean | undefined => {
+    const v = fd.get(k);
+    return v == null ? undefined : String(v) === 'on';
+  };
+  const cfg: Record<string, unknown> = {};
+  for (const k of ['scanPaths', 'skipDirs', 'aidePaths', 'aideExcludes', 'logFiles'] as const) {
+    const v = list(k);
+    if (v) cfg[k] = v;
+  }
+  for (const k of ['journal', 'aide', 'autoUpdate'] as const) {
+    const v = onoff(k);
+    if (v !== undefined) cfg[k] = v;
+  }
+  const iv = Number(fd.get('intervalHours'));
+  if (Number.isFinite(iv) && iv >= 1 && iv <= 168) cfg.intervalHours = Math.round(iv);
+  if (Object.keys(cfg).length === 0) return { error: '変更する項目がありません（空欄は変更なし）。' };
+  await q('UPDATE hosts SET desired_config=$2, config_pending=true WHERE id=$1 AND kind<>\'pull\'', [id, JSON.stringify(cfg)]);
+  await q('SELECT pg_notify($1, $2)', ['agent_cmd', `${id}:config`]);
+  await opsEvent(`エージェント設定を配布（再認証済み・${u.email}）：${Object.keys(cfg).join(', ')}`, id);
+  revalidatePath(`/hosts/${id}`);
+  return { ok: true };
 }
 
 // Fleet-wide: ask every agent host to collect now (real time where the channel is live, otherwise on
