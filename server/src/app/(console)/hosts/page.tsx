@@ -10,7 +10,10 @@ import { ConfirmCollect } from '@/components/ConfirmCollect';
 import { StackBadge } from '@/components/StackBadge';
 import { AssetTabs } from '@/components/AssetTabs';
 import { hostRuntimes, hostOsManaged } from '@/lib/runtime';
+import { projectNodes, nodeLabel } from '@/lib/projectnode';
 import { getPolicy } from '@/lib/settings';
+
+const isNodeStack = (stack: string): boolean => /Next\.js|Expo|React Native|Node\.js|React|Vue|Express/.test(stack);
 
 export default async function HostsPage() {
   const hosts = await q<{
@@ -30,7 +33,7 @@ export default async function HostsPage() {
     `SELECT s.id, s.host_id, s.name, s.root, s.exposure, s.criticality, s.ignored, s.stack, s.stack_version,
        count(f.id) FILTER (WHERE f.kev) AS k, count(f.id) FILTER (WHERE NOT f.kev AND f.severity='critical') AS c,
        count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total,
-       (SELECT count(*) FROM host_packages p WHERE p.host_id=s.host_id AND s.root = ANY(p.systems)) AS pkgs
+       (SELECT count(*) FROM host_packages p WHERE p.host_id=s.host_id AND s.root = ANY(p.systems) AND p.ecosystem <> 'node-engine') AS pkgs
      FROM systems s LEFT JOIN findings f ON f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems)
      WHERE s.origin='manual' AND s.root <> '__os__'
      GROUP BY s.id ORDER BY s.name`,
@@ -49,6 +52,8 @@ export default async function HostsPage() {
   const runtimeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await hostRuntimes(h.id)] as const)));
   const runtimeDisabled = new Set((await getPolicy()).runtimeDisabled ?? []); // user opted-out server software (設定)
   const osManagedByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await hostOsManaged(h.id)] as const)));
+  // Per-project Node.js (declared engines/.nvmrc, actual service node, or host default).
+  const nodeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await projectNodes(h.id)] as const)));
   // shared runtime envs (conda/venv) used by registered projects — each a remediation unit
   const envs = await q<{ id: number; host_id: string; name: string; root: string; k: string; c: string; hi: string; total: string }>(
     `SELECT s.id, s.host_id, s.name, s.root,
@@ -155,6 +160,13 @@ export default async function HostsPage() {
                             {p.exposure !== 'public' && p.exposure !== 'unknown' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{EXPOSURE[p.exposure]}</span>}
                             {p.criticality !== 'normal' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{CRITICALITY[p.criticality]}</span>}
                             <StackBadge stack={p.stack} version={p.stack_version} />
+                            {(() => {
+                              const nb = nodeByHost.get(h.id);
+                              const pn = nb?.byRoot.get(p.root);
+                              if (!isNodeStack(p.stack) && !(pn && (pn.declared.length || pn.actual))) return null;
+                              const lab = nodeLabel(pn, nb?.hostDefault ?? '');
+                              return lab ? <span title={lab.title} className="rounded bg-emerald-100 px-1.5 text-[11px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">{lab.text}</span> : null;
+                            })()}
                             {p.ignored && <span className="rounded bg-slate-500 px-1.5 text-[11px] text-white">除外中</span>}
                           </span>
                           <span className="ml-auto flex shrink-0 items-center gap-3 pl-5 text-xs sm:pl-0">

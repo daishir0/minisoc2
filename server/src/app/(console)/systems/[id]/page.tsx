@@ -4,6 +4,7 @@ import { Masked } from '@/components/Mask';
 import { Card, Kev, Sev, ago, vulnLink } from '@/components/ui';
 import { q, q1 } from '@/lib/db';
 import { STACK_KEYS, detectStack } from '@/lib/systemmeta';
+import { projectNodes, nodeLabel } from '@/lib/projectnode';
 import { StackBadge } from '@/components/StackBadge';
 import { addExclude, removeExclude, unregisterSystem, unsuppressVex } from '../../actions';
 import { VEX_LABEL } from '@/lib/vex';
@@ -26,8 +27,11 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
   }>('SELECT s.*, h.name AS host FROM systems s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1', [Number(id) || 0]);
   if (!s) notFound();
   const eco = await q<{ ecosystem: string; n: string }>(
-    'SELECT ecosystem, count(*) AS n FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems) GROUP BY ecosystem ORDER BY 2 DESC', [s.host_id, s.root],
+    "SELECT ecosystem, count(*) AS n FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems) AND ecosystem <> 'node-engine' GROUP BY ecosystem ORDER BY 2 DESC", [s.host_id, s.root],
   );
+  const node = (await projectNodes(s.host_id));
+  const nodeInfo = node.byRoot.get(s.root);
+  const nodeLab = nodeLabel(nodeInfo, node.hostDefault);
   const markers = await q<{ k: string }>(
     "SELECT DISTINCT ecosystem || ':' || name AS k FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems) AND ecosystem || ':' || name = ANY($3::text[])",
     [s.host_id, s.root, STACK_KEYS],
@@ -39,7 +43,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
     `SELECT hp.ecosystem, hp.name, hp.version, hp.license,
        (SELECT CASE WHEN bool_or(f.kev) THEN 'kev' WHEN bool_or(f.severity='critical') THEN 'crit' ELSE '' END
           FROM findings f WHERE f.host_id=hp.host_id AND f.ecosystem=hp.ecosystem AND f.pkg=hp.name AND f.status='open' AND $2 = ANY(f.systems)) AS vuln
-     FROM host_packages hp WHERE hp.host_id=$1 AND $2 = ANY(hp.systems)
+     FROM host_packages hp WHERE hp.host_id=$1 AND $2 = ANY(hp.systems) AND hp.ecosystem <> 'node-engine'
      ORDER BY hp.ecosystem, hp.name`,
     [s.host_id, s.root],
   );
@@ -117,6 +121,8 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold"><Masked kind="system">{s.name}</Masked></h1>
         <StackBadge stack={s.stack || detected} version={s.stack_version} className="px-2 py-0.5 text-xs" />
+        {nodeLab && (/Next\.js|Expo|React Native|Node\.js|React|Vue|Express/.test(s.stack || detected) || (nodeInfo && (nodeInfo.declared.length || nodeInfo.actual))) &&
+          <span title={nodeLab.title} className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">{nodeLab.text}</span>}
         {s.ignored && <span className="rounded bg-slate-500 px-2 py-0.5 text-xs text-white">除外中</span>}
         <span className="text-sm text-muted"><Masked kind="host">{s.host}</Masked> · {s.root === '__os__' ? 'OSのパッケージマネージャ' : <span className="break-all font-mono"><Masked kind="path">{s.root}</Masked></span>}</span>
         <div className="ml-auto flex items-center gap-2">
@@ -252,6 +258,14 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
           <Card title="概要">
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt className="text-muted">技術スタック</dt><dd>{s.stack || detected || '-'}</dd>
+              {nodeLab && <>
+                <dt className="text-muted">Node.js</dt>
+                <dd>
+                  {nodeInfo?.actual && !nodeInfo.usesHostDefault ? <>サービス実行 <span className="font-mono">{nodeInfo.actual}</span></>
+                    : nodeInfo?.declared.length ? <>宣言（{nodeInfo.declaredSource || 'engines/.nvmrc'}）<span className="font-mono">{nodeInfo.declared.join(' / ')}</span></>
+                    : <>ホスト既定 <span className="font-mono">{node.hostDefault}</span><span className="text-muted">（プロジェクト固有の指定なし）</span></>}
+                </dd>
+              </>}
               <dt className="text-muted">パッケージ</dt><dd>{eco.map((e) => `${e.ecosystem} ${e.n}`).join(' / ') || '0'}</dd>
               <dt className="text-muted">未対応の脆弱性</dt><dd><Link className="text-accent" href={`/findings?host=${s.host_id}&system=${encodeURIComponent(s.root)}`}>{total?.n ?? 0}件</Link></dd>
               <dt className="text-muted">検出</dt><dd>{s.origin === 'manual' ? '手動登録' : '自動検出'}・初回 {ago(s.first_seen)}</dd>

@@ -85,7 +85,7 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
   const registered = projects.filter((p) => p.origin === 'manual');
   const candidates = projects.filter((p) => p.origin !== 'manual');
   const sev = await q<{ severity: string; n: string }>("SELECT severity, count(*) AS n FROM findings WHERE host_id=$1 AND status='open' GROUP BY severity", [id]);
-  const eco = await q<{ ecosystem: string; n: string }>('SELECT ecosystem, count(*) AS n FROM host_packages WHERE host_id=$1 GROUP BY ecosystem ORDER BY 2 DESC', [id]);
+  const eco = await q<{ ecosystem: string; n: string }>("SELECT ecosystem, count(*) AS n FROM host_packages WHERE host_id=$1 AND ecosystem <> 'node-engine' GROUP BY ecosystem ORDER BY 2 DESC", [id]);
   const by = Object.fromEntries(sev.map((r) => [r.severity, r.n]));
   const kevN = Number((await q<{ n: string }>("SELECT count(*) AS n FROM findings WHERE host_id=$1 AND status='open' AND kev", [id]))[0].n);
   // OS (host-wide) KEV/critical, with a direct link to the OS remediation task (dnf/apt prompt).

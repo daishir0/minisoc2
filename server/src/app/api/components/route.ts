@@ -13,7 +13,7 @@ const PER = 50;
 
 function filters(sp: URLSearchParams): { where: string; params: unknown[] } {
   const params: unknown[] = [];
-  const where: string[] = [];
+  const where: string[] = ["hp.ecosystem <> 'node-engine'"]; // project node-target metadata, not an inventory component
   const host = sp.get('host');
   if (host && /^[0-9a-f-]{36}$/.test(host)) { params.push(host); where.push(`hp.host_id=$${params.length}`); }
   const project = sp.get('project');

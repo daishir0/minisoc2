@@ -16,7 +16,7 @@ export async function GET(req: Request) {
   const svcs = await q<{ runtime_root: string | null; os_pkg: string | null }>('SELECT runtime_root, os_pkg FROM host_services WHERE host_id=$1 AND system_root=$2', [s.host_id, s.root]);
   const runtimes = [...new Set(svcs.map((x) => x.runtime_root).filter((x): x is string => !!x))];
   const osPkgs = [...new Set(svcs.map((x) => x.os_pkg).filter((x): x is string => !!x))];
-  const own = await q<{ ecosystem: string; name: string; version: string }>('SELECT ecosystem, name, version FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems)', [s.host_id, s.root]);
+  const own = await q<{ ecosystem: string; name: string; version: string }>("SELECT ecosystem, name, version FROM host_packages WHERE host_id=$1 AND $2 = ANY(systems) AND ecosystem <> 'node-engine'", [s.host_id, s.root]);
   const rt = runtimes.length ? await q<{ ecosystem: string; name: string; version: string; root: string }>(
     'SELECT p.ecosystem, p.name, p.version, r AS root FROM host_packages p, unnest(p.systems) r WHERE p.host_id=$1 AND r = ANY($2)', [s.host_id, runtimes]) : [];
   const os = osPkgs.length ? await q<{ ecosystem: string; name: string; version: string }>(

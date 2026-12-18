@@ -149,8 +149,16 @@ echo '@@AIDEHASH@@'
 ${shaSubset}
 echo '@@LOCKS@@'
 ${findLocks} | while read -r f; do sz=$(_sz "$f"); [ "$sz" -gt ${FILE_MAX} ] && continue; printf '@@LOCK %s %s@@\\n' "$f" "$sz"; _b64 < "$f"; printf '\\n@@ENDLOCK@@\\n'; done
+_PROJ=$(${findProj})
 echo '@@PROJDIRS@@'
-${findProj}
+printf '%s\\n' "$_PROJ"
+echo '@@PROJNODE@@'
+printf '%s\\n' "$_PROJ" | while read -r d; do [ -n "$d" ] || continue;
+  eng=$(grep -o '"node"[[:space:]]*:[[:space:]]*"[^"]*"' "$d/package.json" 2>/dev/null | head -n1 | sed 's/.*"\\([^"]*\\)"$/\\1/');
+  [ -n "$eng" ] && printf 'ENG\\t%s\\t%s\\n' "$d" "$eng";
+  [ -f "$d/.nvmrc" ] && printf 'NVMRC\\t%s\\t%s\\n' "$d" "$(head -n1 "$d/.nvmrc" 2>/dev/null)";
+  [ -f "$d/.node-version" ] && printf 'NODEV\\t%s\\t%s\\n' "$d" "$(head -n1 "$d/.node-version" 2>/dev/null)";
+done
 echo '@@APPS@@'
 for base in ${scan.join(' ')}; do
   find "$base" -maxdepth 6 -path '*/wp-includes/version.php' -type f 2>/dev/null | head -n 20 | while read -r vf; do
@@ -231,7 +239,7 @@ function runRemote(t: PullTarget, script: string, timeoutMs = 180_000, onStep?: 
 // Only the top-level section headers terminate a section. The LOCKS/LOGS payloads contain their own
 // @@LOCK …@@ / @@ENDLOCK@@ (and @@LOG …@@ / @@ENDLOG@@) markers, which must NOT be treated as the
 // next section, or the section would be cut off at its first block.
-const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|CONNS|SSHKEY|HASH|AIDESTAT|AIDEHASH|LOCKS|PROJDIRS|LOGS|DONE)@@/;
+const SECTION_RE = /@@(?:HOME|OSREL|RUNTIME|PKG|PORTS|PROC|CONNS|SSHKEY|HASH|AIDESTAT|AIDEHASH|LOCKS|PROJDIRS|PROJNODE|LOGS|DONE)@@/;
 function section(out: string, name: string): string {
   const start = out.indexOf(`@@${name}@@`);
   if (start < 0) return '';
@@ -456,6 +464,23 @@ export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ o
   // Application-core fingerprints (WordPress / EC-CUBE) → synthetic packages + their roots as systems.
   const apps = parseApps(section(out, 'APPS'));
   pkgs.push(...apps.packages);
+  // Declared Node.js target per PROJECT ROOT (engines.node / .nvmrc / .node-version) → ecosystem
+  // 'node-engine'. Only top-level roots are kept: a dependency's package.json (every npm package declares
+  // engines.node) or a nested sub-project must not leak its node target into the app.
+  const depSeg = /^(node_modules|bower_components|\.pnpm|vendor)/;
+  const projDirs = section(out, 'PROJDIRS').split('\n').map((s) => s.trim()).filter(Boolean)
+    .filter((d) => !d.split(/[\\/]/).some((seg) => depSeg.test(seg))).sort();
+  const topLevel = new Set(projDirs.filter((d) => !projDirs.some((o) => o !== d && d.startsWith(o.endsWith('/') ? o : o + '/'))));
+  for (const line of section(out, 'PROJNODE').split('\n')) {
+    const m = line.match(/^(ENG|NVMRC|NODEV)\t(.+?)\t(.+)$/);
+    if (!m) continue;
+    const dir = m[2].trim();
+    if (!topLevel.has(dir)) continue;
+    const ver = m[3].trim().replace(/^v/, '').slice(0, 60);
+    if (!ver) continue;
+    const src = m[1] === 'ENG' ? `${dir}/package.json` : m[1] === 'NVMRC' ? `${dir}/.nvmrc` : `${dir}/.node-version`;
+    pkgs.push({ ecosystem: 'node-engine', name: 'node', version: ver, source: src });
+  }
 
   const fileHashes: Record<string, string> = {};
   for (const line of section(out, 'HASH').split('\n')) {

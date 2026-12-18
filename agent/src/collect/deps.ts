@@ -15,6 +15,41 @@ function isRequirements(name: string): boolean {
   return /^requirements.*\.txt$/i.test(name);
 }
 
+// A path segment that marks a dependency/vendor tree — a package.json below it belongs to a dependency,
+// not to the application, so its engines.node must not be read as the project's node target.
+const DEP_SEG = /^(node_modules|bower_components|\.pnpm|vendor)/;
+export function topLevelProjects(dirs: string[]): string[] {
+  const clean = dirs.filter((d) => !d.split(/[\\/]/).some((seg) => DEP_SEG.test(seg)));
+  const sorted = [...clean].sort();
+  // drop any dir nested under another kept project dir (keep only the outermost roots)
+  return sorted.filter((d) => !sorted.some((o) => o !== d && d.startsWith(o.endsWith('/') ? o : o + '/')));
+}
+
+// Which Node.js version a project targets, declared in-repo. These are portable, in-tree signals
+// (unlike "which node binary a service happens to run", which the server derives from host_services).
+// Emitted as ecosystem 'node-engine' so it travels with the project via systems[] but is never
+// treated as an installed interpreter or an SBOM component. Collected per project directory.
+export function projectNodeReq(dir: string): Pkg[] {
+  const out: Pkg[] = [];
+  const add = (version: string, source: string) => {
+    const v = version.trim().replace(/^v/, '').slice(0, 60);
+    if (v) out.push({ ecosystem: 'node-engine', name: 'node', version: v, source });
+  };
+  const pj = readText(join(dir, 'package.json'));
+  if (pj != null) {
+    try {
+      const eng = (JSON.parse(pj) as { engines?: { node?: unknown } }).engines?.node;
+      if (typeof eng === 'string') add(eng, join(dir, 'package.json'));
+    } catch { /* malformed package.json */ }
+  }
+  // .nvmrc / .node-version hold a single pinned version (e.g. "20.11.0", "20", "lts/iron")
+  const nvmrc = readText(join(dir, '.nvmrc'));
+  if (nvmrc != null) add(nvmrc.split(/\r?\n/)[0] ?? '', join(dir, '.nvmrc'));
+  const ndv = readText(join(dir, '.node-version'));
+  if (ndv != null) add(ndv.split(/\r?\n/)[0] ?? '', join(dir, '.node-version'));
+  return out;
+}
+
 const MAX_SCAN_MS = 120_000;
 const MAX_DIRS = 200_000;
 
@@ -187,5 +222,10 @@ export function collectDeps(roots: string[], skipDirs: string[], errors: Collect
       errors.push({ step: 'deps', message: `${file}: ${errMsg(e)}` });
     }
   }
+  // Declared Node.js target per PROJECT ROOT (engines.node / .nvmrc / .node-version). Only top-level
+  // project directories are read: dependency package.json files (every npm package declares engines.node)
+  // live under node_modules and must never be attributed to the app, and a nested sub-project inside a
+  // registered project would otherwise leak its own engines into the parent.
+  for (const dir of topLevelProjects([...projectDirs])) pkgs.push(...projectNodeReq(dir));
   return { packages: pkgs, projectDirs: [...projectDirs] };
 }

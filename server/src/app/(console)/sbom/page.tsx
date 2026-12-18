@@ -14,7 +14,7 @@ export default async function SbomPage({ searchParams }: { searchParams: Promise
   const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : '';
   const hosts = await q<{ id: string; name: string }>('SELECT id, name FROM hosts WHERE NOT disabled ORDER BY name');
   const hostsAll = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts WHERE NOT disabled ORDER BY name');
-  const ecos = (await q<{ ecosystem: string }>('SELECT ecosystem, count(*) n FROM host_packages GROUP BY ecosystem ORDER BY n DESC')).map((r) => r.ecosystem);
+  const ecos = (await q<{ ecosystem: string }>("SELECT ecosystem, count(*) n FROM host_packages WHERE ecosystem <> 'node-engine' GROUP BY ecosystem ORDER BY n DESC")).map((r) => r.ecosystem);
   const projects = await q<{ root: string; name: string; hostId: string }>("SELECT root, name, host_id AS \"hostId\" FROM systems WHERE NOT ignored AND root <> '__os__' ORDER BY name");
   const initialLicense = sp.license === 'copyleft' ? 'copyleft' : '';
   return (
