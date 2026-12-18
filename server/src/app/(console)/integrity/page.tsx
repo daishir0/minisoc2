@@ -204,8 +204,11 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
       <Card
         title={`領域×日ヒートマップ（直近${range}日）`}
         right={
-          <div className="flex items-center gap-1.5 text-xs">
-            {[30, 60, 90].map((r) => <Link key={r} href={`/integrity?host=${hostId}&range=${r}${selDay ? `&day=${selDay}` : ''}${selArea ? `&area=${encodeURIComponent(selArea)}` : ''}`} scroll={false} className={`rounded-full border px-2 py-0.5 ${range === r ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{r}日</Link>)}
+          <div className="flex items-center gap-2 text-xs">
+            <div className="flex items-center gap-1.5">
+              {[30, 60, 90].map((r) => <Link key={r} href={`/integrity?host=${hostId}&range=${r}${selDay ? `&day=${selDay}` : ''}${selArea ? `&area=${encodeURIComponent(selArea)}` : ''}`} scroll={false} className={`rounded-full border px-2 py-0.5 ${range === r ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{r}日</Link>)}
+            </div>
+            <Link href={`/hosts/${hostId}/settings#aide`} className="btn-ghost text-xs">⚙️ 設定</Link>
           </div>
         }
       >
@@ -217,7 +220,6 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
           <span>最終収集 {hrow.last_collect ? `${iso(hrow.last_collect)}（${ago(hrow.last_collect)}）` : '-'}</span>
           {Number(hrow.unacked) > 0 && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[11px] text-white">未確認重大 {hrow.unacked}</span>}
           {live.length > 0 && <span className="text-amber-600 dark:text-amber-400">本日の未確定差分 {live.length}件（基点以降）</span>}
-          <Link href={`/hosts/${hostId}/settings#aide`} className="ml-auto text-accent">⚙️ 改ざん検知の対象／除外ディレクトリを変更 →</Link>
         </div>
         {rows.length === 0
           ? <p className="text-sm text-green-600">✅ 直近{range}日、このホストで記録された日次のファイル変化はありません。{stale ? `（最終収集 ${iso(hrow.last_collect!)}・以降は未収集）` : ''}</p>
