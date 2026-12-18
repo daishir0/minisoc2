@@ -5,7 +5,8 @@
 import { q, q1 } from './db';
 
 export type ColKind = 'text' | 'mono' | 'num' | 'date' | 'datetime' | 'arr' | 'sev';
-export interface FeedCol { field: string; label: string; kind?: ColKind }
+// `expr` is an optional SQL expression selected AS `field` (static registry, never user input → safe).
+export interface FeedCol { field: string; label: string; kind?: ColKind; expr?: string }
 export interface FeedDataset {
   key: string;            // URL slug
   label: string;
@@ -32,9 +33,13 @@ export const DATASETS: FeedDataset[] = [
     search: ['cve'], order: 'fetched_at DESC NULLS LAST',
   },
   {
-    key: 'osv', label: 'OSV 脆弱性', desc: '言語/distro パッケージの脆弱性アドバイザリ（照合に使用）。', source: 'OSV.dev（Google 主導のOSS脆弱性DB・api.osv.dev）・パッケージ照合時に随時', table: 'vulns', feedStatus: 'osv', timeCol: 'fetched_at',
-    cols: [{ field: 'id', label: 'ID', kind: 'mono' }, { field: 'aliases', label: '別名', kind: 'arr' }, { field: 'severity', label: '深刻度', kind: 'sev' }, { field: 'cvss', label: 'CVSS', kind: 'num' }, { field: 'summary', label: '概要' }, { field: 'published', label: '公開', kind: 'date' }],
-    search: ['id', "array_to_string(aliases,' ')", 'summary'], order: 'fetched_at DESC NULLS LAST',
+    key: 'osv', label: 'OSV 脆弱性', desc: '言語/distro パッケージの脆弱性アドバイザリ（照合に使用）。検索欄に影響ソフト名（例：ec-cube、symfony、next）を入れると、そのソフトの脆弱性だけに絞り込めます。', source: 'OSV.dev（Google 主導のOSS脆弱性DB・api.osv.dev）・パッケージ照合時に随時', table: 'vulns', feedStatus: 'osv', timeCol: 'fetched_at',
+    cols: [{ field: 'id', label: 'ID', kind: 'mono' },
+      { field: 'pkgs', label: '影響ソフト', kind: 'arr', expr: "ARRAY(SELECT substring(k from position('/' in k)+1) FROM jsonb_object_keys(fixed) k)" },
+      { field: 'aliases', label: '別名', kind: 'arr' }, { field: 'severity', label: '深刻度', kind: 'sev' }, { field: 'cvss', label: 'CVSS', kind: 'num' }, { field: 'summary', label: '概要' }, { field: 'published', label: '公開', kind: 'date' }],
+    // The affected package names live in the `fixed` jsonb keys (e.g. "Packagist/ec-cube/ec-cube"), so a
+    // software-name search matches there too — not just id/aliases/summary.
+    search: ['id', "array_to_string(aliases,' ')", 'summary', "(SELECT string_agg(k,' ') FROM jsonb_object_keys(fixed) k)"], order: 'fetched_at DESC NULLS LAST',
   },
   {
     key: 'sigma', label: 'Sigma ルール（ログ検知）', desc: 'ログ脅威検知に使う Sigma 由来ルール。', source: 'SigmaHQ（GitHub の汎用ログ検知ルール集）・週次', table: 'sigma_rules', feedStatus: 'sigma', timeCol: 'updated_at',
@@ -89,7 +94,8 @@ export async function feedOverview(): Promise<FeedOverview[]> {
 }
 
 export async function listDataset(d: FeedDataset, search: string, page: number, per = 50): Promise<{ rows: Record<string, unknown>[]; total: number }> {
-  const fields = [...new Set(d.cols.map((c) => c.field))].join(', ');
+  const seen = new Set<string>();
+  const fields = d.cols.filter((c) => !seen.has(c.field) && seen.add(c.field)).map((c) => (c.expr ? `${c.expr} AS ${c.field}` : c.field)).join(', ');
   const where = search.trim() ? `WHERE (${d.search.map((s) => `${s} ILIKE $1`).join(' OR ')})` : '';
   const params = search.trim() ? [`%${search.trim()}%`] : [];
   const total = Number((await q1<{ n: string }>(`SELECT count(*) n FROM ${d.table} ${where}`, params))?.n ?? 0);
