@@ -280,8 +280,9 @@ async function candidates(hostId: string): Promise<Map<string, Candidate>> {
   // Raw language runtimes (ecosystem 'runtime': php/python/… on shared hosting, not an OS package) have no
   // OSV/distro advisory, so flag them when the interpreter is past end-of-life (no security support → no
   // patch = 監視のみ) or behind the cycle's latest release (which carries the security fixes = パッチあり).
-  const runtimeDisabled = new Set((await getPolicy()).runtimeDisabled ?? []);
-  for (const r of await hostRuntimes(hostId)) {
+  const rtPolicy = await getPolicy();
+  const runtimeDisabled = new Set(rtPolicy.runtimeDisabled ?? []);
+  for (const r of await hostRuntimes(hostId, rtPolicy.runtimeCriticalProducts ?? [])) {
     if (runtimeDisabled.has(r.product)) continue; // user opted this server software out of monitoring
     if (r.status !== 'eol' && r.status !== 'outdated') continue;
     const eol = r.status === 'eol';
@@ -289,7 +290,9 @@ async function candidates(hostId: string): Promise<Map<string, Candidate>> {
     const kindLabel = r.kind ? `（${r.kind}）` : '';
     const summary = eol
       ? `${r.name} ${r.version}${kindLabel} はサポート終了（EOL ${r.eol || '期限切れ'}）。セキュリティ修正が提供されないため、サポート中のメジャーへ移行が必要。`
-      : `${r.name} ${r.version}${kindLabel} はこのサイクルの最新 ${r.latest} 未満。最新リリースのセキュリティ修正が未適用の可能性。`;
+      : r.security
+        ? `${r.name} ${r.version}${kindLabel} はこのサイクルの最新 ${r.latest} 未満。最新 ${r.latest} は**セキュリティリリース**で、未適用の修正があります（至急更新）。`
+        : `${r.name} ${r.version}${kindLabel} はこのサイクルの最新 ${r.latest} 未満。最新リリースのセキュリティ修正が未適用の可能性。`;
     await q(
       `INSERT INTO vulns(id, aliases, summary, severity, cvss, fetched_at) VALUES ($1, '{}', $2, $3, NULL, now())
        ON CONFLICT (id) DO UPDATE SET summary=EXCLUDED.summary, severity=EXCLUDED.severity, fetched_at=now()`,

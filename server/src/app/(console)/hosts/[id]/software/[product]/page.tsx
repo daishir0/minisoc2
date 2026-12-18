@@ -4,6 +4,7 @@ import { Masked } from '@/components/Mask';
 import { Card } from '@/components/ui';
 import { q, q1 } from '@/lib/db';
 import { hostRuntimes, hostOsManaged, RUNTIME_PRODUCT_LIST } from '@/lib/runtime';
+import { getPolicy } from '@/lib/settings';
 import { runtimeUpgradePrompt } from '@/lib/runtimeprompt';
 import { CopyBlock } from '@/components/CopyBlock';
 import { RuntimeVex } from '@/components/RuntimeVex';
@@ -16,7 +17,7 @@ export default async function SoftwarePage({ params }: { params: Promise<{ id: s
   const host = await q1<{ id: string; name: string; kind: string; hostname: string; ssh_host: string | null }>(
     'SELECT h.id, h.name, h.kind, h.hostname, pt.ssh_host FROM hosts h LEFT JOIN pull_targets pt ON pt.host_id=h.id WHERE h.id=$1', [id]);
   if (!host) notFound();
-  const runtimes = await hostRuntimes(host.id);
+  const runtimes = await hostRuntimes(host.id, (await getPolicy()).runtimeCriticalProducts ?? []);
   const r = runtimes.find((x) => x.product === product);
   if (!r) notFound();
   const label = RUNTIME_PRODUCT_LIST.find((p) => p.product === product)?.label ?? r.name;
@@ -47,7 +48,9 @@ export default async function SoftwarePage({ params }: { params: Promise<{ id: s
         <h1 className="text-xl font-semibold">サーバーソフト：{label} {r.version}</h1>
         {r.kind && <span className="rounded bg-bg px-2 py-0.5 text-xs text-muted">{r.kind}</span>}
         {r.status === 'eol' && <span className="rounded bg-red-600 px-2 py-0.5 text-xs text-white">EOL（サポート終了{r.eol && r.eol !== 'true' ? `：${r.eol}` : ''}）</span>}
-        {r.status === 'outdated' && <span className="rounded bg-orange-100 px-2 py-0.5 text-xs text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>}
+        {r.status === 'outdated' && (r.severity === 'critical'
+          ? <span className="rounded bg-red-600 px-2 py-0.5 text-xs text-white">最新 {r.latest} 未満（セキュリティ更新）</span>
+          : <span className="rounded bg-orange-100 px-2 py-0.5 text-xs text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>)}
         {r.status === 'ok' && <span className="text-sm text-green-600">最新</span>}
         {r.status === 'unknown' && <span className="text-sm text-muted">最新/EOL情報の取得待ち</span>}
         <span className="ml-auto text-sm text-muted"><Masked kind="host">{host.name}</Masked> · 系列 {r.cycle || '不明'}</span>
@@ -82,7 +85,7 @@ export default async function SoftwarePage({ params }: { params: Promise<{ id: s
           <Card title={r.status === 'eol' ? 'EOL（サポート終了）とは' : '「最新未満」とは'}>
             <p className="text-sm text-muted">{r.status === 'eol'
               ? `その系列（${r.cycle}）がサポート終了に達し、以後セキュリティ修正が提供されません。既知の脆弱性が出ても塞がれないため、サポート中の系列への移行が必要です。パッチ適用では解消しません。`
-              : `その系列（${r.cycle}）の最新リリース ${r.latest} が出ており、稼働中の ${r.version} はそれより古い状態です。最新にはセキュリティ修正が含まれることが多いため、${r.latest} へ更新すると解消します。`}</p>
+              : `その系列（${r.cycle}）の最新リリース ${r.latest} が出ており、稼働中の ${r.version} はそれより古い状態です。${r.security ? `${r.latest} は公式に「セキュリティリリース」とされており、未適用のセキュリティ修正があるため緊急扱いです。至急 ` : '最新にはセキュリティ修正が含まれることが多いため、'}${r.latest} へ更新すると解消します。`}</p>
           </Card>
         </div>
 

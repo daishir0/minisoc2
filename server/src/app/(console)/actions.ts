@@ -99,6 +99,9 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
     runtimeDisabled: fd.get('runtimeSection') === '1'
       ? (() => { const on = new Set(fd.getAll('runtimeEnabled').map(String)); return RUNTIME_PRODUCT_LIST.map((p) => p.product).filter((p) => !on.has(p)); })()
       : (cur.runtimeDisabled ?? []),
+    runtimeCriticalProducts: fd.get('runtimeSection') === '1'
+      ? (() => { const valid = new Set(RUNTIME_PRODUCT_LIST.map((p) => p.product)); return [...new Set(fd.getAll('runtimeCritical').map(String))].filter((p) => valid.has(p)); })()
+      : (cur.runtimeCriticalProducts ?? []),
   };
   await setSetting('policy', next);
   revalidatePath('/settings');

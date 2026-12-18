@@ -11,7 +11,7 @@ import { syncKev } from '../src/lib/feeds';
 import { syncWordfence } from '../src/lib/wordfence';
 import { syncWpscanEnrich } from '../src/lib/wpscan';
 import { syncSigma } from '../src/lib/sigma';
-import { syncRuntimeReleases, syncPhpReleases } from '../src/lib/runtime';
+import { syncRuntimeReleases, syncPhpReleases, syncNodeReleases } from '../src/lib/runtime';
 import { pollPull } from '../src/lib/pullssh';
 import { fetchExternal, lookupCve } from '../src/lib/cvelookup';
 import { dropOldPartitions, ensurePartition, pruneLogSeen } from '../src/lib/logs';
@@ -97,14 +97,16 @@ async function feeds() {
     const pr = await getSetting<{ at: number }>('php_releases_run', { at: 0 });
     if (Date.now() - (pr.at || 0) > 6 * 3600_000) {
       await setSetting('php_releases_run', { at: Date.now() });
-      const n = await syncPhpReleases();
-      if (n > 0) {
-        log(`php.net releases synced: ${n} cycles advanced`);
-        await q("UPDATE hosts SET needs_match=true WHERE NOT disabled AND baseline_done AND EXISTS(SELECT 1 FROM host_packages p WHERE p.host_id=hosts.id AND p.ecosystem='runtime' AND p.name='php')");
+      const np = await syncPhpReleases();
+      const nn = await syncNodeReleases();
+      if (np > 0 || nn > 0) {
+        log(`vendor releases synced: php ${np} cycles, node ${nn} cycles`);
+        // Re-match hosts carrying php/node so a new security release (critical escalation) surfaces promptly.
+        await q("UPDATE hosts SET needs_match=true WHERE NOT disabled AND baseline_done AND EXISTS(SELECT 1 FROM host_packages p WHERE p.host_id=hosts.id AND p.ecosystem='runtime' AND p.name IN ('php','node','nodejs'))");
       }
     }
   } catch (e) {
-    log(`php.net releases sync failed: ${errMsg(e)}`);
+    log(`vendor releases sync failed: ${errMsg(e)}`);
   }
   // Stale feeds silently produce false negatives (the Trivy DB lesson), so they are alerts — but the
   // threshold must match each feed's own cadence. Sigma rules are synced weekly, so 48h is a false

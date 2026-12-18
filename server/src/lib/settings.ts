@@ -46,6 +46,7 @@ export interface PolicySettings {
   maintenanceWindowMin: number;    // 再起動/パッケージ更新の直後この分数は、相関で「削除済みバイナリ稼働」「ログ量スパイク」を減点（0で無効）
   logSpikeIgnoreSources: string[]; // ログ量スパイク検知から除外するソース（例 journal:minisoc2-agent-wait.service。自分自身のノイズ抑制）
   runtimeDisabled: string[]; // サーバーソフト(runtime)で監視しない製品ID（例 'ruby'）。検知/アラート停止・版は表示。既定[]=全監視
+  runtimeCriticalProducts: string[]; // 最新未満を常に緊急扱いにする製品ID。securityリリースの自動判定フィードが無い製品(apache/nginx/mysql等)向けの手動opt-in。既定[]
 }
 
 export const DEFAULT_MAIL: MailSettings = {
@@ -60,6 +61,7 @@ export const DEFAULT_POLICY: PolicySettings = {
   aideFileMax: 8000,
   pullTimeoutSec: 180,
   runtimeDisabled: [],
+  runtimeCriticalProducts: [],
 };
 
 export async function getSetting<T>(key: string, fallback: T): Promise<T> {
