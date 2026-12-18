@@ -7,6 +7,7 @@ import { disableTotp, enableTotp, getTotp, requireUser, startTotpSecret, addUser
 import { deletePasskey as authDeletePasskey, renamePasskey as authRenamePasskey } from '@/lib/webauthn';
 import { verifyTotp } from '@/lib/totp';
 import { pollPull, safePath, DEFAULT_AIDE_EXCLUDES } from '@/lib/pullssh';
+import { RUNTIME_PRODUCT_LIST } from '@/lib/runtime';
 import { recordEvent } from '@/lib/events';
 import { q, q1 } from '@/lib/db';
 import { sendMail } from '@/lib/mail';
@@ -94,6 +95,10 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
     pullTimeoutSec: num('pullTimeoutSec', 30, 1800, cur.pullTimeoutSec ?? 180),
     maintenanceWindowMin: num('maintenanceWindowMin', 0, 1440, cur.maintenanceWindowMin ?? 60),
     logSpikeIgnoreSources: String(fd.get('logSpikeIgnoreSources') ?? '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean).slice(0, 100),
+    // サーバーソフトの監視対象（opt-out）。section マーカーがある時だけ更新し、他の保存で消さない。
+    runtimeDisabled: fd.get('runtimeSection') === '1'
+      ? (() => { const on = new Set(fd.getAll('runtimeEnabled').map(String)); return RUNTIME_PRODUCT_LIST.map((p) => p.product).filter((p) => !on.has(p)); })()
+      : (cur.runtimeDisabled ?? []),
   };
   await setSetting('policy', next);
   revalidatePath('/settings');

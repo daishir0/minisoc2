@@ -6,6 +6,7 @@ import { currentUser, getTotp, listUsers } from '@/lib/auth';
 import { otpauthURL } from '@/lib/totp';
 import Link from 'next/link';
 import { getMail, getPolicy, getSetting, integrationStatus, INTEGRATION_ENV, type SevLevel } from '@/lib/settings';
+import { RUNTIME_PRODUCT_LIST } from '@/lib/runtime';
 import type { KeyCheck } from '@/lib/integrations';
 import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
@@ -135,6 +136,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <Field label="プル型の収集タイムアウト（秒）" hint="プル型（SSH読み取り専用）ホスト1回の収集の最大秒数。監視対象が多く収集が長引くホストで延長します（既定180）。短すぎると収集が完了せず報告が途絶え「報告停止」になります。延長は対症療法で、根本は監視対象（aidePaths/除外）の見直しが有効。※ 通常（エージェント）型には適用されません。"><input name="pullTimeoutSec" type="number" min={30} max={1800} className="input" defaultValue={p.pullTimeoutSec ?? 180} /></Field>
           <Field label="保守ウィンドウ（分）" hint="ホストの再起動またはパッケージ更新の直後この分数は、相関インシデントの判定で『削除済みバイナリ稼働』『ログ量スパイク』を減点します（更新直後は正常挙動のため誤検知抑制）。該当アラート自体は消えません。既定60分、0で無効。"><input name="maintenanceWindowMin" type="number" min={0} max={1440} className="input" defaultValue={p.maintenanceWindowMin ?? 60} /></Field>
           <Field label="ログ量スパイク検知から除外するソース" hint="自分自身（minisoc2エージェント）の起動/停止ログなど、脅威ではない既知ノイズのソースを除外します。改行かカンマ区切り。例：journal:minisoc2-agent-wait.service。※ init.scope は既定では除外しません（正規サービスの異常な再起動を見逃さないため。必要なら journal:init.scope を追加）。"><textarea name="logSpikeIgnoreSources" rows={2} className="input font-mono" defaultValue={(p.logSpikeIgnoreSources ?? []).join('\n')} placeholder="journal:minisoc2-agent-wait.service" /></Field>
+          <div>
+            <div className="text-sm font-medium">サーバーソフト（監視対象）</div>
+            <p className="mb-2 text-xs text-muted">チェックした製品の<b>本体バージョンのEOL/最新未満を検知・アラート</b>します（全ホスト共通）。外すと検知とアラートを止めます（インベントリの版は「対象外」として引き続き表示）。例：Ruby を使っていなければ外す。</p>
+            <input type="hidden" name="runtimeSection" value="1" />
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+              {RUNTIME_PRODUCT_LIST.map((r) => (
+                <label key={r.product} className="flex items-center gap-1.5 text-sm">
+                  <input type="checkbox" name="runtimeEnabled" value={r.product} defaultChecked={!(p.runtimeDisabled ?? []).includes(r.product)} /> {r.label}
+                </label>
+              ))}
+            </div>
+          </div>
           <button className="btn">保存</button>
         </ActionForm>
       </Card>

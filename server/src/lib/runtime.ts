@@ -15,6 +15,16 @@ export const RUNTIME_PRODUCTS: Record<string, string> = {
   postgresql: 'postgresql', redis: 'redis',
 };
 
+// Canonical product id → display label, for the "監視対象" settings UI (one row per product). Opt-out:
+// a product listed in policy.runtimeDisabled is not matched/alerted (its version is still shown as 対象外).
+export const RUNTIME_PRODUCT_LIST: { product: string; label: string }[] = [
+  { product: 'php', label: 'PHP' }, { product: 'python', label: 'Python' }, { product: 'ruby', label: 'Ruby' },
+  { product: 'nodejs', label: 'Node.js' }, { product: 'go', label: 'Go' }, { product: 'perl', label: 'Perl' },
+  { product: 'apache-http-server', label: 'Apache' }, { product: 'nginx', label: 'Nginx' },
+  { product: 'mysql', label: 'MySQL' }, { product: 'mariadb', label: 'MariaDB' },
+  { product: 'postgresql', label: 'PostgreSQL' }, { product: 'redis', label: 'Redis' },
+];
+
 interface Cycle { cycle: string; latest?: string; eol?: string | boolean; support?: string | boolean }
 
 // Fetch endoflife.date for every runtime product currently inventoried, and cache each cycle's latest patch
