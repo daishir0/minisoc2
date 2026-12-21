@@ -8,9 +8,6 @@ import { projectNodes, nodeLabel } from '@/lib/projectnode';
 import { StackBadge } from '@/components/StackBadge';
 import { unsuppressVex } from '../../actions';
 import { VEX_LABEL } from '@/lib/vex';
-import { classifyLicense } from '@/lib/licenses';
-import { purl } from '@/lib/purl';
-import { SbomTable } from '@/components/SbomTable';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
 import { RemediationPicker } from '@/components/RemediationPicker';
 import { ConfirmCollect } from '@/components/ConfirmCollect';
@@ -35,23 +32,6 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
   );
   // License composition of THIS project (per-project, not per-host). App ecosystems only — that is where
   // OSS obligation (copyleft) risk lives; OS packages are out of scope.
-  // Full component list for the on-screen SBOM table: name/version/purl/license + a per-package vuln flag.
-  const rawComps = await q<{ ecosystem: string; name: string; version: string; license: string | null; vuln: string | null }>(
-    `SELECT hp.ecosystem, hp.name, hp.version, hp.license,
-       (SELECT CASE WHEN bool_or(f.kev) THEN 'kev' WHEN bool_or(f.severity='critical') THEN 'crit' ELSE '' END
-          FROM findings f WHERE f.host_id=hp.host_id AND f.ecosystem=hp.ecosystem AND f.pkg=hp.name AND f.status='open' AND $2 = ANY(f.systems)) AS vuln
-     FROM host_packages hp WHERE hp.host_id=$1 AND $2 = ANY(hp.systems) AND hp.ecosystem <> 'node-engine'
-     ORDER BY hp.ecosystem, hp.name`,
-    [s.host_id, s.root],
-  );
-  const CLS_MAP = { strong: 'strong', weak: 'weak', permissive: 'perm', other: 'unk', unknown: 'unk' } as const;
-  const comps = rawComps.map((p) => ({
-    pkg: p.name, version: p.version, eco: p.ecosystem, license: p.license || '不明',
-    cls: CLS_MAP[classifyLicense(p.license)], purl: purl(p.ecosystem, p.name, p.version) ?? `${p.ecosystem}:${p.name}@${p.version}`,
-    vuln: (p.vuln === 'kev' ? 'kev' : p.vuln === 'crit' ? 'crit' : '') as '' | 'kev' | 'crit',
-  }));
-  const licByClass = { strong: 0, weak: 0, permissive: 0 } as Record<string, number>;
-  for (const p of rawComps) { if (p.ecosystem === 'npm' || p.ecosystem === 'PyPI' || p.ecosystem === 'Packagist') { const c = classifyLicense(p.license); if (c === 'strong' || c === 'weak' || c === 'permissive') licByClass[c]++; } }
   const detected = detectStack(markers.map((m) => m.k), eco.map((e) => e.ecosystem));
   // A finding's `version` is aggregated across the whole host (all projects sharing the package),
   // so per-system views must show only the versions actually installed UNDER this system's root that
@@ -204,31 +184,9 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
         </Card>
       )}
 
-      {/* SBOM promoted to a first-class, full-width card (was buried in 設定・詳細). Component list with
-          incremental search + filters; export buttons on the header. */}
-      <Card title="SBOM：部品一覧">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <p className="text-xs text-muted">自前の依存・使っている実行環境・OS の部品。name / version / purl / ライセンス。purl・versionで脆弱性照合。</p>
-          <span className="ml-auto flex flex-wrap gap-2">
-            <a href={`/api/sbom?system=${s.id}`} className="btn-ghost">⬇ SBOM(CycloneDX)</a>
-            <a href={`/api/sbom?system=${s.id}&vex=1`} className="btn-ghost">⬇ SBOM＋VEX</a>
-            <a href={`/api/findings/csv?host=${s.host_id}&system=${encodeURIComponent(s.root)}&all=1`} className="btn-ghost" title="このプロジェクトの脆弱性一覧をCSVで出力">⬇ 脆弱性CSV</a>
-          </span>
-        </div>
-        {(licByClass.strong > 0 || licByClass.weak > 0) && (
-          <p className="mb-2 text-xs">
-            <span className="text-muted">ライセンス：</span>
-            {licByClass.permissive > 0 && <span className="mr-1 rounded bg-green-100 px-1.5 py-0.5 text-green-700 dark:bg-green-950 dark:text-green-200">寛容 {licByClass.permissive}</span>}
-            {licByClass.weak > 0 && <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800 dark:bg-amber-950 dark:text-amber-200">弱 {licByClass.weak}</span>}
-            {licByClass.strong > 0 && <span className="mr-1 rounded bg-red-100 px-1.5 py-0.5 text-red-700 dark:bg-red-950 dark:text-red-200">強コピーレフト {licByClass.strong} ⚠</span>}
-            <Link className="text-accent" href="/sbom?license=copyleft">逆引き →</Link>
-          </p>
-        )}
-        {comps.length === 0
-          ? <p className="text-sm text-muted">部品はまだ収集されていません（収集待ち）。</p>
-          : <SbomTable components={comps} />}
-      </Card>
-
+      <p className="text-sm text-muted">
+        このプロジェクトの<b>部品一覧（SBOM）・ライセンス・ダウンロード（CycloneDX / SBOM＋VEX）</b>は <Link href={`/sbom?host=${s.host_id}&project=${encodeURIComponent(s.root)}`} className="text-accent">SBOM画面</Link> で確認・取得できます（このプロジェクトで絞り込み済みで開きます）。
+      </p>
     </>
   );
 }

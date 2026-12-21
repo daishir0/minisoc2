@@ -30,11 +30,11 @@ function Projects({ d }: { d: Comp }) {
 // `initialHost` (optional) is supplied when the page's third-level host switcher (HostSubTabs, ?host=)
 // drives the selection — then the internal host dropdown is hidden and this follows the URL. Without it,
 // the component keeps its own 全ホスト/host dropdown (standalone use).
-export function SbomBrowser({ hosts, ecos, projects, initialLicense = '', initialHost }: { hosts: { id: string; name: string }[]; ecos: string[]; projects: { root: string; name: string; hostId: string }[]; initialLicense?: string; initialHost?: string }) {
+export function SbomBrowser({ hosts, ecos, projects, initialLicense = '', initialHost, initialProject = '' }: { hosts: { id: string; name: string }[]; ecos: string[]; projects: { id?: number; root: string; name: string; hostId: string }[]; initialLicense?: string; initialHost?: string; initialProject?: string }) {
   const controlledHost = initialHost !== undefined;
   const [q, setQ] = useState('');
   const [host, setHost] = useState(initialHost ?? '');
-  const [project, setProject] = useState('');
+  const [project, setProject] = useState(initialProject);
   const [eco, setEco] = useState('');
   const [layer, setLayer] = useState('');
   const [license, setLicense] = useState(initialLicense);
@@ -51,7 +51,7 @@ export function SbomBrowser({ hosts, ecos, projects, initialLicense = '', initia
     p.set('page', String(page));
     return p;
   };
-  useEffect(() => { if (controlledHost) { setHost(initialHost ?? ''); setProject(''); } }, [controlledHost, initialHost]);
+  useEffect(() => { if (controlledHost) { setHost(initialHost ?? ''); setProject(initialProject); } }, [controlledHost, initialHost, initialProject]);
   useEffect(() => { setPage(0); }, [q, host, project, eco, layer, license, vuln]);
   useEffect(() => {
     clearTimeout(deb.current);
@@ -73,6 +73,8 @@ export function SbomBrowser({ hosts, ecos, projects, initialLicense = '', initia
     for (const p of src) { const k = `${p.root}\u0000${p.name}`; if (!seen.has(k)) { seen.add(k); out.push({ root: p.root, name: p.name }); } }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   })();
+  // The selected project (for its per-project SBOM downloads), resolved by root within the chosen host.
+  const selectedProj = project ? (projects.find((p) => p.root === project && (host ? p.hostId === host : true)) ?? projects.find((p) => p.root === project)) : undefined;
   const chip = (on: boolean) => `rounded-full border px-2.5 py-1 text-xs font-semibold ${on ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line bg-panel text-muted'}`;
   const pages = Math.max(1, Math.ceil(data.total / data.per));
   const csvHref = () => { const p = params(); p.delete('page'); p.set('format', 'csv'); return `/api/components?${p}`; };
@@ -98,6 +100,15 @@ export function SbomBrowser({ hosts, ecos, projects, initialLicense = '', initia
         <button type="button" onClick={() => setVuln(vuln === 'kev' ? '' : 'kev')} className={chip(vuln === 'kev')}>KEVのみ</button>
         <span className="ml-auto text-xs text-muted">{loading ? '検索中…' : `${data.total} 件`}</span>
       </div>
+
+      {selectedProj?.id != null && (
+        <div className="flex flex-wrap items-center gap-2 rounded border border-line bg-bg p-2 text-sm">
+          <span className="text-xs text-muted"><b>{selectedProj.name}</b> のSBOM/脆弱性をダウンロード：</span>
+          <a href={`/api/sbom?system=${selectedProj.id}`} className="btn-ghost text-xs">⬇ SBOM(CycloneDX)</a>
+          <a href={`/api/sbom?system=${selectedProj.id}&vex=1`} className="btn-ghost text-xs">⬇ SBOM＋VEX</a>
+          <a href={`/api/findings/csv?host=${selectedProj.hostId}&system=${encodeURIComponent(selectedProj.root)}&all=1`} className="btn-ghost text-xs" title="このプロジェクトの脆弱性一覧をCSVで出力">⬇ 脆弱性CSV</a>
+        </div>
+      )}
 
       <div className="hidden overflow-x-auto rounded border border-line sm:block">
         <table className="tbl text-sm">
