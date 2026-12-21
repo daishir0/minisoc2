@@ -1,11 +1,12 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { Masked, MaskFree } from '@/components/Mask';
-import { Card, Sev, ago } from '@/components/ui';
+import { Masked } from '@/components/Mask';
+import { Card, ago } from '@/components/ui';
 import { HostTypeCompare } from '@/components/HostTypeCompare';
 import { HostTabs } from '@/components/HostTabs';
 import { q, q1 } from '@/lib/db';
 import { hostThreatCounts } from '@/lib/navcounts';
+import { getPolicy } from '@/lib/settings';
 import type { HostState } from '@/lib/payload';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
 import { TrendChart } from '@/components/TrendChart';
@@ -21,7 +22,6 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
   if (!h) notFound();
   const pull = h.kind === 'pull';
   const wsOnline = !!h.ws_seen_at && Date.now() - new Date(h.ws_seen_at).getTime() < 75_000;
-  const fileBase = Number((await q<{ n: string }>('SELECT count(*) AS n FROM host_file_baseline WHERE host_id=$1', [id]))[0].n);
   // Per-host vulnerability trend (same stacked chart as the home page, scoped to this host).
   const htrend = await q<{ day: string; kev: string; critical: string; high: string; medium: string; low: string }>(
     `SELECT to_char(day, 'YYYY-MM-DD') AS day, sum(kev) AS kev, sum(critical) AS critical, sum(high) AS high, sum(medium) AS medium, sum(low) AS low FROM daily_snapshots ds
@@ -37,23 +37,6 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
   if (!hPts.length || hPts[hPts.length - 1].day !== hToday) {
     hPts.push({ day: hToday, kev: Number(hLive.kev), critical: Number(hLive.critical), high: Number(hLive.high), medium: Number(hLive.medium), low: Number(hLive.low), live: true } as (typeof hPts)[number] & { live: boolean });
   }
-  const fileChanges = await q<{ created_at: Date; important: boolean; title: string }>(
-    "SELECT ts AS created_at, important, title FROM change_events WHERE host_id=$1 AND kind='host_state' AND title LIKE '%監視ファイル%' ORDER BY ts DESC LIMIT 6", [id]);
-  // Projects on this host (for the remediation unit cards + the "candidates not yet registered" hint).
-  const projects = await q<{ id: number; root: string; name: string; origin: string; exposure: string; criticality: string; stack: string; stack_version: string; ignored: boolean; k: string; c: string; hi: string; total: string }>(
-    `SELECT s.id, s.root, s.name, s.origin, s.exposure, s.criticality, s.stack, s.stack_version, s.ignored,
-       (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND f.kev) AS k,
-       (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND NOT f.kev AND f.severity='critical') AS c,
-       (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems) AND NOT f.kev AND f.severity='high') AS hi,
-       (SELECT count(*) FROM findings f WHERE f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems)) AS total
-     FROM systems s WHERE s.host_id=$1 AND s.root <> '__os__' ORDER BY (s.origin='manual') DESC, s.name`, [id]);
-  const registered = projects.filter((p) => p.origin === 'manual');
-  const candidates = projects.filter((p) => p.origin !== 'manual');
-  const sev = await q<{ severity: string; n: string }>("SELECT severity, count(*) AS n FROM findings WHERE host_id=$1 AND status='open' GROUP BY severity", [id]);
-  const eco = await q<{ ecosystem: string; n: string }>("SELECT ecosystem, count(*) AS n FROM host_packages WHERE host_id=$1 AND ecosystem <> 'node-engine' GROUP BY ecosystem ORDER BY 2 DESC", [id]);
-  const by = Object.fromEntries(sev.map((r) => [r.severity, r.n]));
-  const kevN = Number((await q<{ n: string }>("SELECT count(*) AS n FROM findings WHERE host_id=$1 AND status='open' AND kev", [id]))[0].n);
-  const ports = h.state.ports ?? [];
   // Per-host THREAT summary. Each tile uses the SAME definition as the 脅威 sub-tab it links to (host-scoped),
   // so the number equals what the destination screen shows when filtered to this host. 脆弱性 = KEV・緊急
   // (not 高), ログ = last 24h, etc. Process/crypto/health signals are inside the アラート tile (IMPORTANT_ALERT).
@@ -65,6 +48,26 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
     { label: '相関インシデント', n: tc.incident, href: `/incidents?host=${h.id}` },
     { label: 'アラート（プロセス・暗号・健全性 等）', n: tc.detectAlerts, href: `/alerts?host=${h.id}` },
     { label: 'ファイル改ざん（未確認重大）', n: tc.fileChange, href: `/integrity?host=${h.id}` },
+  ];
+  // 稼働状況（リソース健全性）: latest system resources + storage, summarised from the processes/storage data.
+  const sys = (await q<{ mem_used_mb: number; mem_total_mb: number; swap_used_mb: number; swap_total_mb: number; ncpu: number }>(
+    'SELECT mem_used_mb, mem_total_mb, swap_used_mb, swap_total_mb, ncpu FROM host_sys WHERE host_id=$1 ORDER BY scanned_at DESC LIMIT 1', [id]))[0];
+  const procAgg = (await q<{ n: string; maxcpu: number }>(
+    'SELECT count(*) AS n, COALESCE(max(cpu),0) AS maxcpu FROM host_proc WHERE host_id=$1 AND scanned_at=(SELECT max(scanned_at) FROM host_proc WHERE host_id=$1)', [id]))[0];
+  const disk = (await q<{ mount: string; pct: number; avail_gb: number }>(
+    'SELECT mount, round(used_kb*100.0/NULLIF(total_kb,0))::int AS pct, round(avail_kb/1048576.0,1)::float8 AS avail_gb FROM host_disk WHERE host_id=$1 AND total_kb>0 ORDER BY used_kb*1.0/NULLIF(total_kb,0) DESC LIMIT 1', [id]))[0];
+  const diskThreshold = Math.min(99, Math.max(50, (await getPolicy()).diskUsageAlertPercent || 90));
+  const gb = (mb: number) => (mb / 1024).toFixed(1);
+  const memPct = sys && sys.mem_total_mb ? Math.round((sys.mem_used_mb / sys.mem_total_mb) * 100) : null;
+  const swapPct = sys && sys.swap_total_mb ? Math.round((sys.swap_used_mb / sys.swap_total_mb) * 100) : null;
+  const procMaxCpu = Math.round(Number(procAgg?.maxcpu ?? 0));
+  type ResTile = { label: string; value: string; sub?: string; tone: 'red' | 'amber' | 'ok' | 'muted'; href: string };
+  const resTiles: ResTile[] = [
+    { label: 'メモリ', value: memPct != null ? `${memPct}%` : '—', sub: sys ? `${gb(sys.mem_used_mb)} / ${gb(sys.mem_total_mb)} GB` : '未対応のエージェント', tone: memPct == null ? 'muted' : memPct >= 90 ? 'red' : 'ok', href: `/processes?host=${h.id}` },
+    { label: 'スワップ', value: sys && sys.swap_total_mb ? `${swapPct}%` : (sys ? 'なし' : '—'), sub: sys && sys.swap_total_mb ? `${gb(sys.swap_used_mb)} / ${gb(sys.swap_total_mb)} GB` : undefined, tone: !sys ? 'muted' : sys.swap_total_mb && sys.swap_used_mb > 0 ? 'amber' : 'ok', href: `/processes?host=${h.id}` },
+    { label: 'CPU', value: sys ? `${sys.ncpu} コア` : '—', sub: `上位プロセス ${procMaxCpu}%`, tone: procMaxCpu >= 90 ? 'red' : 'ok', href: `/processes?host=${h.id}` },
+    { label: 'プロセス数', value: procAgg ? Number(procAgg.n).toLocaleString() : '—', tone: 'ok', href: `/processes?host=${h.id}` },
+    { label: 'ストレージ（最逼迫）', value: disk ? `${disk.mount} ${disk.pct}%` : '—', sub: disk ? `空き ${disk.avail_gb} GB` : '収集待ち', tone: !disk ? 'muted' : disk.pct >= diskThreshold ? 'red' : 'ok', href: `/storage?host=${h.id}` },
   ];
 
   return (
@@ -112,67 +115,27 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
         </div>
       </Card>
 
+      <Card title="稼働状況（リソース）">
+        <p className="mb-3 text-xs text-muted">このホストの資源の健全性です（直近の収集時点）。詰まり・満杯の兆候を一目で確認できます。押すと詳細（プロセス／ストレージ）を開きます。</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {resTiles.map((t) => {
+            const cls = t.tone === 'red' ? 'border-red-300 bg-red-50 dark:border-red-900 dark:bg-red-950/40' : t.tone === 'amber' ? 'border-orange-300 bg-orange-50 dark:border-orange-900 dark:bg-orange-950/40' : 'border-line bg-bg hover:bg-panel';
+            const vcls = t.tone === 'red' ? 'text-red-600' : t.tone === 'amber' ? 'text-orange-600' : t.tone === 'muted' ? 'text-muted' : 'text-fg';
+            return (
+              <Link key={t.label} href={t.href} className={`flex flex-col gap-0.5 rounded-lg border p-3 hover:opacity-90 ${cls}`}>
+                <span className="text-xs text-muted">{t.label}</span>
+                <span className={`text-lg font-bold tabular-nums ${vcls}`}>{t.value}</span>
+                {t.sub && <span className="text-[11px] text-muted">{t.sub}</span>}
+              </Link>
+            );
+          })}
+        </div>
+      </Card>
+
       <Card title="このホストの脆弱性の推移（90日・深刻度別の積み上げ）" right={<Link href={`/hosts/${h.id}/history`} className="text-xs text-accent">対処の記録</Link>}>
         <TrendChart points={hPts} resolvedTotal={Number(hResolved)} />
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="未対応の脆弱性">
-          {registered.length === 0 && candidates.length > 0 && (
-            <div className="mb-3 rounded-md border border-orange-400 bg-orange-50 px-3 py-2 text-xs text-orange-900 dark:bg-orange-950 dark:text-orange-100">
-              ⚠ 評価は<b>登録済みプロジェクトだけ</b>に行います。このホストは未登録の候補が{candidates.length}件あり、<b>まだ評価されていません</b>。<Link href={`/hosts/${h.id}/settings`} className="text-accent">⚙️ 設定</Link>から登録すると、依存パッケージの脆弱性がここに表示されます。
-            </div>
-          )}
-          <div className="flex flex-wrap gap-4 text-sm">
-            <Link href={`/findings?host=${h.id}&kev=1`} className={kevN ? 'font-semibold text-red-600' : ''}>KEV {kevN}</Link>
-            <Link href={`/findings?host=${h.id}&severity=critical`} className="flex items-center gap-1"><Sev s="critical" /> {by.critical ?? 0}</Link>
-            {['high', 'medium', 'low', 'unknown'].map((s) => (
-              <Link key={s} href={`/findings?host=${h.id}&severity=${s}`} className="flex items-center gap-1"><Sev s={s} /> {by[s] ?? 0}</Link>
-            ))}
-          </div>
-          <h3 className="mt-4 mb-1 text-xs font-semibold text-muted">インベントリ（パッケージ数）</h3>
-          <ul className="text-sm">{eco.map((e) => <li key={e.ecosystem}>{e.ecosystem}: {e.n}</li>)}</ul>
-          <Link href={`/sbom?host=${h.id}`} className="mt-2 inline-block text-xs text-accent">SBOM を開く →</Link>
-        </Card>
-
-        <Card title="ファイル改ざん検知（AIDE相当）" right={<Link href={`/integrity?host=${h.id}`} className="text-xs text-accent">詳細</Link>}>
-          {fileBase === 0 ? (
-            <p className="text-sm text-muted">{pull
-              ? '「⚙️ 設定」で監視ディレクトリを設定すると、次回の収集でベースラインを確定します（未設定だと SSH鍵・crontab のみ監視）。'
-              : <>まだベースラインがありません。エージェントが有効なら、次回の報告で確定します（ホスト側で <code>minisoc2-agent config --aide off</code> なら無効）。</>}</p>
-          ) : (
-            <>
-              <p className="text-sm">
-                <b>{fileBase.toLocaleString()}</b> ファイルを監視中
-                {h.file_baseline_at && <span className="text-muted"> ・ ベースライン確定 {new Date(h.file_baseline_at).toISOString().slice(0, 10)}</span>}
-              </p>
-              {fileChanges.length > 0 ? (
-                <ul className="mt-2 divide-y divide-border text-sm">
-                  {fileChanges.map((e, i) => (
-                    <li key={i} className="flex items-center gap-2 py-1.5">
-                      {e.important && <span className="rounded bg-red-600 px-1.5 text-xs text-white">重要</span>}
-                      <span className="min-w-0 flex-1 truncate"><MaskFree>{e.title}</MaskFree></span>
-                      <span className="whitespace-nowrap text-xs text-muted">{ago(e.created_at)}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : <p className="mt-2 text-sm text-muted">ベースライン確定後、変化は検出されていません。</p>}
-            </>
-          )}
-        </Card>
-
-        {!pull && (
-          <Card title={`待受ポート（${ports.length}）`}>
-            <p className="mb-2 text-xs text-muted">このホストで外部からの接続を待ち受けているポートです。身に覚えのないポートは侵入やバックドアの兆候になります。</p>
-            <div className="max-h-72 overflow-y-auto">
-              <table className="tbl"><thead><tr><th>プロトコル</th><th>アドレス</th><th>ポート</th></tr></thead><tbody>
-                {ports.map((p) => <tr key={`${p.proto}${p.addr}${p.port}`}><td>{p.proto}</td><td className="font-mono text-xs">{['0.0.0.0', '127.0.0.1', '::', '::1', '*', '[::]'].includes(p.addr) ? p.addr : <Masked kind="addr">{p.addr}</Masked>}</td><td>{p.port}</td></tr>)}
-              </tbody></table>
-            </div>
-            <p className="mt-2 text-xs text-muted">ログイン可能なアカウント： {(h.state.users ?? []).length ? <Masked kind="generic">{(h.state.users ?? []).join(', ')}</Masked> : '-'}</p>
-          </Card>
-        )}
-      </div>
     </>
   );
 }
