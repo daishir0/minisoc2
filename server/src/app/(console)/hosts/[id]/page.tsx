@@ -5,6 +5,7 @@ import { Card, Sev, ago } from '@/components/ui';
 import { HostTypeCompare } from '@/components/HostTypeCompare';
 import { HostTabs } from '@/components/HostTabs';
 import { q, q1 } from '@/lib/db';
+import { hostThreatCounts } from '@/lib/navcounts';
 import type { HostState } from '@/lib/payload';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
 import { TrendChart } from '@/components/TrendChart';
@@ -53,21 +54,17 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
   const by = Object.fromEntries(sev.map((r) => [r.severity, r.n]));
   const kevN = Number((await q<{ n: string }>("SELECT count(*) AS n FROM findings WHERE host_id=$1 AND status='open' AND kev", [id]))[0].n);
   const ports = h.state.ports ?? [];
-  // Per-host THREAT summary: one open-count per 脅威 category, each linking to that tab filtered to this host,
-  // so the host page is a single-host overview across both 資産 and 脅威.
-  const vulnHot = Number((await q<{ n: string }>("SELECT count(*) AS n FROM findings WHERE host_id=$1 AND status='open' AND (kev OR severity IN ('critical','high'))", [id]))[0].n);
-  const fileUnacked = Number((await q<{ n: string }>("SELECT count(*) AS n FROM host_file_day WHERE host_id=$1 AND sev='critical' AND acked_at IS NULL AND day > current_date - 30", [id]))[0].n);
-  const ak = Object.fromEntries((await q<{ kind: string; n: string }>("SELECT kind, count(*) AS n FROM alerts WHERE host_id=$1 AND status='open' GROUP BY kind", [id])).map((r) => [r.kind, Number(r.n)]));
-  const akOther = ['state', 'agent', 'baseline', 'disk', 'scan', 'stale', 'feed'].reduce((s, k) => s + (ak[k] ?? 0), 0);
+  // Per-host THREAT summary. Each tile uses the SAME definition as the 脅威 sub-tab it links to (host-scoped),
+  // so the number equals what the destination screen shows when filtered to this host. 脆弱性 = KEV・緊急
+  // (not 高), ログ = last 24h, etc. Process/crypto/health signals are inside the アラート tile (IMPORTANT_ALERT).
+  const tc = await hostThreatCounts(h.id);
   const threatTiles: { label: string; n: number; href: string }[] = [
-    { label: '脆弱性（KEV/緊急/高）', n: vulnHot, href: `/findings?host=${h.id}` },
-    { label: 'ファイル改ざん', n: fileUnacked, href: `/integrity?host=${h.id}` },
-    { label: 'ログ異常', n: ak.log ?? 0, href: `/logs?host=${h.id}` },
-    { label: '不審な通信先', n: ak.netconn ?? 0, href: `/netconn?host=${h.id}` },
-    { label: '相関インシデント', n: ak.incident ?? 0, href: `/incidents?host=${h.id}` },
-    { label: '不審なプロセス', n: ak.proc ?? 0, href: `/processes?host=${h.id}` },
-    { label: '暗号・証明書', n: ak.crypto ?? 0, href: `/alerts?host=${h.id}` },
-    { label: 'その他アラート', n: akOther, href: `/alerts?host=${h.id}` },
+    { label: '脆弱性（KEV・緊急）', n: tc.vuln, href: `/findings?host=${h.id}` },
+    { label: 'ログ異常（24時間）', n: tc.logThreat, href: `/logs?host=${h.id}` },
+    { label: '不審な通信先', n: tc.netconn, href: `/netconn?host=${h.id}` },
+    { label: '相関インシデント', n: tc.incident, href: `/incidents?host=${h.id}` },
+    { label: 'アラート（プロセス・暗号・健全性 等）', n: tc.detectAlerts, href: `/alerts?host=${h.id}` },
+    { label: 'ファイル改ざん（未確認重大）', n: tc.fileChange, href: `/integrity?host=${h.id}` },
   ];
 
   return (
@@ -105,7 +102,7 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
 
       <Card title="脅威の検知状況（このホスト）">
         <p className="mb-3 text-xs text-muted">このホスト1台の未対応の検知を種別ごとに集約しています。件数を押すと、その種別の画面をこのホストで絞り込んで開きます。</p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {threatTiles.map((t) => (
             <Link key={t.label} href={t.href} className={`flex flex-col gap-0.5 rounded-lg border p-3 ${t.n > 0 ? 'border-red-300 bg-red-50 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40' : 'border-line bg-bg hover:bg-panel'}`}>
               <span className="text-xs text-muted">{t.label}</span>

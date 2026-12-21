@@ -27,6 +27,24 @@ export interface NavCounts {
   threatTotal: number;
 }
 
+// Same metrics as navCounts, scoped to one host — so the per-host overview tiles use the EXACT definitions
+// the 脅威 sub-tabs/badges use (e.g. 脆弱性 = KEV・緊急 only; ログ = last 24h). Each tile then equals what its
+// destination screen shows when filtered to this host.
+export interface HostThreatCounts { vuln: number; logThreat: number; fileChange: number; netconn: number; incident: number; detectAlerts: number }
+export async function hostThreatCounts(hostId: string): Promise<HostThreatCounts> {
+  const policy = await getPolicy();
+  const [r] = await q<{ v: string; l: string; f: string; nc: string; inc: string; d: string }>(
+    `SELECT
+       (SELECT count(*) FROM findings WHERE host_id=$1 AND status='open' AND (kev OR severity IN (${sevInSql(policy.screenLevel)}))) AS v,
+       (SELECT count(*) FROM alerts WHERE host_id=$1 AND kind='log' AND status='open' AND created_at > now() - interval '24 hours') AS l,
+       (SELECT count(*) FROM host_file_day WHERE host_id=$1 AND day > current_date - 30 AND sev='critical' AND acked_at IS NULL) AS f,
+       (SELECT count(*) FROM alerts WHERE host_id=$1 AND kind='netconn' AND status='open') AS nc,
+       (SELECT count(*) FROM alerts WHERE host_id=$1 AND kind='incident' AND status='open') AS inc,
+       (SELECT count(*) FROM alerts WHERE host_id=$1 AND status='open' AND ${IMPORTANT_ALERT}) AS d`,
+    [hostId]);
+  return { vuln: Number(r?.v ?? 0), logThreat: Number(r?.l ?? 0), fileChange: Number(r?.f ?? 0), netconn: Number(r?.nc ?? 0), incident: Number(r?.inc ?? 0), detectAlerts: Number(r?.d ?? 0) };
+}
+
 export async function navCounts(): Promise<NavCounts> {
   const policy = await getPolicy();
   const [r] = await q<{ d: string; s: string; v: string; l: string; f: string; c: string; nc: string; inc: string; dr: string }>(
