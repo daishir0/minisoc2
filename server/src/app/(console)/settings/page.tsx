@@ -16,6 +16,7 @@ import { InlineEdit } from '@/components/InlineEdit';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { listPasskeys } from '@/lib/webauthn';
 import { PasskeyManager } from '@/components/PasskeyManager';
+import { TrustedIpEditor } from '@/components/TrustedIpEditor';
 
 const USER_MSG: Record<string, string> = {
   deleted: 'ユーザーを削除しました。', pwreset: 'パスワードを再設定しました（対象ユーザーは次回ログインから新パスワード）。',
@@ -127,7 +128,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <Field label="全ホストを毎日再照合する時刻（時、サーバー時刻）" hint="ソフトが変わっていなくても、新しく公表されたCVEを拾います。"><input name="fullRematchHour" type="number" className="input" defaultValue={p.fullRematchHour} /></Field>
           <Field label="OSV照合結果のキャッシュ（時間）"><input name="osvCacheHours" type="number" className="input" defaultValue={p.osvCacheHours} /></Field>
           <Field label="生ログの保存期間（日）" hint="ログ監視で使います。集計値は期間に関係なく永続的に保存します。"><input name="logRetentionDays" type="number" className="input" defaultValue={p.logRetentionDays} /></Field>
-          <Field label="ログ検知で無視するIP" hint="自分のサーバーや監視サービスのIPなど。スペース・カンマ・改行区切り。"><textarea name="ignoreIps" rows={2} className="input font-mono" defaultValue={(p.ignoreIps ?? []).join('\n')} /></Field>
+          <div className="mt-2 border-t border-line pt-4">
+            <span className="mb-1 block font-medium">信頼済みIP（分析・アラート・表示から除外）</span>
+            <p className="mb-2 text-xs text-muted">会社・自宅・監視サービスなど<b>確認不要な送信元</b>をCIDR＋ラベルで登録。ログ/不審通信先/相関などの<b>分析・アラート契機・画面表示から除外</b>します（取り込みは従来どおり）。表示は各画面のトグル「信頼済みIPも表示」でON可。<b>※「既定の許可接続元IP」（下）とは別物</b>（あちらはAPI報告を受け付ける送信元の制限）。</p>
+            <TrustedIpEditor initial={p.trustedIps ?? []} />
+          </div>
           <Field label="既定の許可接続元IP（全ホスト共通）" hint="エージェント/SSHの接続を許可するIP・CIDR（例 203.0.113.0/24）。改行かカンマ区切り。空欄なら制限なし。ホストごとに個別設定した場合はそちらが優先されます。"><textarea name="defaultAllowedIps" rows={2} className="input font-mono" defaultValue={(p.defaultAllowedIps ?? []).join('\n')} placeholder="203.0.113.0/24&#10;2001:db8::/32" /></Field>
           <Field label="ディスク使用率の上限（%）" hint="超えると生ログの保存を一時停止します（ルール判定と集計は続けます）。"><input name="diskGuardPercent" type="number" className="input" defaultValue={p.diskGuardPercent} /></Field>
           <Field label="ストレージ逼迫アラートのしきい値（%）" hint="監視対象ホストのいずれかのボリュームの使用率がこの値以上になると『逼迫』アラート（資産▸ストレージの赤バッジ＋即時メール）を出します。下回ると自動で解消します。既定90%。"><input name="diskUsageAlertPercent" type="number" min={50} max={99} className="input" defaultValue={p.diskUsageAlertPercent ?? 90} /></Field>

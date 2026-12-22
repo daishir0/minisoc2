@@ -27,7 +27,11 @@ export interface PolicySettings {
   logRetentionDays: number; // raw logs; aggregates are kept forever
   diskGuardPercent: number; // stop storing raw logs above this disk usage
   diskUsageAlertPercent: number; // 監視対象ホストのストレージ使用率がこの%以上で「逼迫」アラート（赤・メール）
-  ignoreIps: string[]; // log rules never alert for these source IPs (monitoring, own servers)
+  ignoreIps: string[]; // DEPRECATED (migrated into trustedIps). kept so old policies still parse.
+  // Trusted source networks (office / home / monitoring). Excluded from analysis, alert triggers and (by
+  // default) from display. CIDR supported; each carries a human label. Ingestion is unaffected. Distinct from
+  // allowed_ips/defaultAllowedIps (which gate WHO may send API reports).
+  trustedIps: { cidr: string; label: string }[];
   digestHour: number; // daily summary mail (server time); -1 = off
   osvCacheHours: number;
   defaultAllowedIps: string[]; // global default allowed source IPs/CIDRs (empty = no restriction)
@@ -53,7 +57,7 @@ export const DEFAULT_MAIL: MailSettings = {
 };
 
 export const DEFAULT_POLICY: PolicySettings = {
-  screenLevel: 'critical', mailLevel: 'critical', watchAlwaysImmediate: false, notifyKev: true, staleHours: 26, fullRematchHour: 6, logRetentionDays: 30, diskGuardPercent: 90, diskUsageAlertPercent: 90, ignoreIps: [], digestHour: 8, osvCacheHours: 20, defaultAllowedIps: [],
+  screenLevel: 'critical', mailLevel: 'critical', watchAlwaysImmediate: false, notifyKev: true, staleHours: 26, fullRematchHour: 6, logRetentionDays: 30, diskGuardPercent: 90, diskUsageAlertPercent: 90, ignoreIps: [], trustedIps: [], digestHour: 8, osvCacheHours: 20, defaultAllowedIps: [],
   maintenanceWindowMin: 60, logSpikeIgnoreSources: ['journal:minisoc2-agent-wait.service', 'journal:minisoc2.service', 'journal:minisoc2-worker.service'],
   webReqFloor: 300, web4xxFloor: 300, web5xxFloor: 30, webSpikeMult: 3, webTransferMB: 300, fail2banBanFloor: 20,
   certExpiryDays: 7,
@@ -98,7 +102,14 @@ export async function integrationStatus(): Promise<Record<IntegrationKey, 'ui' |
   }
   return out;
 }
-export const getPolicy = () => getSetting<PolicySettings>('policy', DEFAULT_POLICY);
+export async function getPolicy(): Promise<PolicySettings> {
+  const p = await getSetting<PolicySettings>('policy', DEFAULT_POLICY);
+  // Migrate the old flat ignoreIps list into the labelled trustedIps on read (non-destructive).
+  if ((!p.trustedIps || p.trustedIps.length === 0) && p.ignoreIps?.length) {
+    p.trustedIps = p.ignoreIps.map((cidr) => ({ cidr, label: '' }));
+  }
+  return p;
+}
 
 export function mailPassword(m: MailSettings): string {
   return m.passwordEnc ? decrypt(m.passwordEnc) : '';

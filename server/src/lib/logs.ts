@@ -9,6 +9,7 @@ import { recordEvent } from './events';
 import { matchLine, type Hit } from './rules';
 import { getSigmaRules, matchSigma } from './sigma';
 import { getPolicy, getSetting } from './settings';
+import { isTrusted } from './ipallow';
 
 const partitions = new Set<string>();
 
@@ -237,10 +238,10 @@ async function handleHits(host: HostRow, hits: Hit[], firstBatch: boolean): Prom
   });
 
   // group hits per rule + group value
-  const ignoreIps = new Set((await getPolicy()).ignoreIps ?? []);
+  const trusted = (await getPolicy()).trustedIps ?? [];
   const groups = new Map<string, Hit[]>();
   for (const h of hits) {
-    if (h.rule.alert === false || ignoreIps.has(h.grp)) continue;
+    if (h.rule.alert === false || isTrusted(h.grp, trusted)) continue;
     const k = `${h.rule.id}\u0000${h.grp}`;
     groups.set(k, [...(groups.get(k) ?? []), h]);
   }

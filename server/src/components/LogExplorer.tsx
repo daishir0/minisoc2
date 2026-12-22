@@ -35,6 +35,7 @@ export function LogExplorer({ hosts, ruleTitles, initialHost, initialCat }: { ho
     deep ? { host: initialHost as string, ...(initialCat ? { cat: initialCat } : {}) } : {});
   const [data, setData] = useState<AggResp>({ days: [], rows: [] });
   const [dev, setDev] = useState<DevRow[]>([]);
+  const [showTrustedIp, setShowTrustedIp] = useState(false); // IP別ビュー：信頼済みIPを既定で除外
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(0);
   const elRef = useRef<HTMLDivElement>(null);
@@ -121,11 +122,12 @@ export function LogExplorer({ hosts, ruleTitles, initialHost, initialCat }: { ho
     const id = ++reqId.current; setLoading(true);
     const u = new URLSearchParams({ measure, dim, range, mode });
     for (const [k, v] of Object.entries(filters)) if (v) u.set(k, v);
+    if (dim === 'ip' && showTrustedIp) u.set('trusted', 'show');
     fetch('/api/logs/agg?' + u.toString()).then((r) => r.ok ? r.json() : null)
       .then((d) => { if (id !== reqId.current) return; if (isDev) { setDev(d?.rows ?? []); setData({ days: [], rows: [] }); } else { setData(d ?? { days: [], rows: [] }); setDev([]); } })
       .catch(() => { if (id === reqId.current) { setData({ days: [], rows: [] }); setDev([]); } })
       .finally(() => { if (id === reqId.current) setLoading(false); });
-  }, [measure, dim, range, mode, filters]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [measure, dim, range, mode, filters, showTrustedIp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const label = (k: string): string => {
     if (dim === 'host') return masked ? pseudo('host', k) : (hosts[k] ?? k);
@@ -288,6 +290,9 @@ export function LogExplorer({ hosts, ruleTitles, initialHost, initialCat }: { ho
           <select value={mode} onChange={(e) => setMode(e.target.value as ModeKey)} className="input sm:w-auto">{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         <label className="flex flex-col gap-0.5"><span className="text-[11px] text-muted">分割軸</span>
           <select value={dim} onChange={(e) => setDim(e.target.value as DimKey)} className="input sm:w-auto">{md.dims.map((d) => <option key={d} value={d}>{DIM_LABEL[d]}</option>)}</select></label>
+        {dim === 'ip' && (
+          <label className="flex items-center gap-1.5 self-end pb-2 text-xs text-muted" title="既定では信頼済みIP（会社・自宅など）を除外して表示します"><input type="checkbox" checked={showTrustedIp} onChange={(e) => setShowTrustedIp(e.target.checked)} /> 信頼済みIPも表示</label>
+        )}
         <label className="flex flex-col gap-0.5"><span className="text-[11px] text-muted">グラフ</span>
           <select value={chart} onChange={(e) => setChart(e.target.value as ChartKey)} className="input sm:w-auto">{chartOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         {!isDev && (

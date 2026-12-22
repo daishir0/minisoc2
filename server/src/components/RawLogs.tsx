@@ -6,8 +6,17 @@ import { CopyBlock } from '@/components/CopyBlock';
 import { CAT_LABEL } from '@/lib/logcat';
 import { applyLogFilter, readLogFilter, LOG_EVENT, type LogFilter, type LogField } from '@/lib/logfilter';
 import { logViewPrompt } from '@/lib/logprompt';
+import { textHasTrusted, trustedLabel, type TrustedIp } from '@/lib/ipallow';
 
 interface Line { ts: string | null; received_at: string; source: string; message: string; host: string }
+
+// Highlight every occurrence of `term` (yellow) within a text node, for click-to-trace.
+function marked(text: string, term: string) {
+  if (!term || term.length < 2) return text;
+  const parts = text.split(term);
+  if (parts.length < 2) return text;
+  return parts.map((p, i) => (i === 0 ? <span key={i}>{p}</span> : <span key={i}><mark className="rounded bg-yellow-300 text-black dark:bg-yellow-400">{term}</mark>{p}</span>));
+}
 
 const CHIP_LABEL: Record<string, (v: string, ctx: Ctx) => string> = {
   host: (v, c) => `ホスト：${c.hosts[v] ?? v}`,
@@ -21,12 +30,14 @@ const CHIP_LABEL: Record<string, (v: string, ctx: Ctx) => string> = {
 };
 interface Ctx { hosts: Record<string, string>; ruleTitles: Record<string, string> }
 
-export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; vhosts: string[]; retentionDays: number; initialHost?: string }) {
+export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost, trustedIps = [] }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; vhosts: string[]; retentionDays: number; initialHost?: string; trustedIps?: TrustedIp[] }) {
   const [filter, setFilter] = useState<LogFilter>({});
   const [lines, setLines] = useState<Line[] | null>(null);
   const [meta, setMeta] = useState<{ fellBack: boolean; latest: string | null }>({ fellBack: false, latest: null });
   const [loading, setLoading] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
+  const [showTrusted, setShowTrusted] = useState(false); // default: hide trusted-IP lines
+  const [hl, setHl] = useState(''); // selected text → highlight across raw logs
   const ctx: Ctx = { hosts, ruleTitles };
   const reqId = useRef(0);
 
@@ -130,21 +141,42 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost 
       )}
       {lines === null ? (
         <p className="text-sm text-muted">読み込み中…</p>
-      ) : lines.length === 0 ? (
-        <p className="text-sm text-muted">この条件に該当する生ログはありません。{filter.day ? `（${filter.day} は生ログの保存期間 ${retentionDays}日 を過ぎている可能性があります）` : ''}</p>
-      ) : (
-        <div className={`font-mono text-xs ${loading ? 'opacity-50' : ''}`}>
-          {lines.map((l, i) => (
-            <div key={i} className="flex flex-wrap gap-x-3 border-b border-line py-1 sm:flex-nowrap">
-              <span className="whitespace-nowrap text-muted">{l.ts ? new Date(l.ts).toLocaleString('ja-JP') : new Date(l.received_at).toLocaleString('ja-JP')}</span>
-              <span className="whitespace-nowrap text-muted"><Masked kind="host">{l.host}</Masked></span>
-              <button type="button" onClick={() => set({ source: l.source, cat: '', vhost: '', rule: '' })} className="max-w-[14rem] truncate whitespace-nowrap text-left text-accent">{l.source}</button>
-              <span className="w-full min-w-0 break-all sm:w-auto sm:flex-1"><MaskFree>{l.message}</MaskFree></span>
+      ) : (() => {
+        const trustedCount = trustedIps.length ? (lines ?? []).filter((l) => textHasTrusted(l.message, trustedIps)).length : 0;
+        const shown = showTrusted ? lines : lines.filter((l) => !(trustedIps.length && textHasTrusted(l.message, trustedIps)));
+        return (<>
+          {trustedIps.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1.5 text-muted"><input type="checkbox" checked={showTrusted} onChange={(e) => setShowTrusted(e.target.checked)} /> 信頼済みIPも表示</label>
+              {trustedCount > 0 && <span className="text-muted">{showTrusted ? `うち信頼済み ${trustedCount}行（背景色つき）` : `信頼済みIPの ${trustedCount}行を非表示中`}</span>}
+              {hl && <span className="ml-auto text-muted">選択中：<span className="rounded bg-yellow-300 px-1 text-black">{hl.length > 24 ? hl.slice(0, 24) + '…' : hl}</span> を強調（クリックで解除）<button type="button" onClick={() => setHl('')} className="ml-1 text-accent">解除</button></span>}
             </div>
-          ))}
-          {lines.length >= 300 && <p className="mt-2 text-xs text-muted">最新300行を表示（さらに絞り込んでください）。</p>}
-        </div>
-      )}
+          )}
+          {shown.length === 0 ? (
+            <p className="text-sm text-muted">この条件に該当する生ログはありません。{filter.day ? `（${filter.day} は生ログの保存期間 ${retentionDays}日 を過ぎている可能性があります）` : ''}{trustedCount > 0 && !showTrusted ? '（信頼済みIPは非表示中）' : ''}</p>
+          ) : (
+            <div onMouseUp={() => { const s = window.getSelection()?.toString().trim() ?? ''; if (s.length >= 2 && s.length <= 80) setHl(s); }} className={`overflow-x-auto font-mono text-xs ${loading ? 'opacity-50' : ''}`}>
+              <div className="min-w-[640px]">
+                <div className="grid grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b-2 border-line pb-1 text-[11px] font-semibold text-muted">
+                  <span>時刻</span><span>ホスト</span><span>ソース</span><span>メッセージ</span>
+                </div>
+                {shown.map((l, i) => {
+                  const trust = trustedIps.length ? trustedLabel(l.message, trustedIps) : null;
+                  return (
+                    <div key={i} className={`grid grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b border-line py-1 ${trust ? 'bg-sky-50 dark:bg-sky-950/40' : ''}`}>
+                      <span className="whitespace-nowrap text-muted">{l.ts ? new Date(l.ts).toLocaleString('ja-JP') : new Date(l.received_at).toLocaleString('ja-JP')}</span>
+                      <span className="truncate text-muted"><Masked kind="host">{l.host}</Masked></span>
+                      <button type="button" onClick={() => set({ source: l.source, cat: '', vhost: '', rule: '' })} className="truncate text-left text-accent" title={l.source}>{l.source}</button>
+                      <span className="min-w-0 break-all">{trust && <span className="mr-1 rounded bg-sky-200 px-1 text-[10px] text-sky-900 dark:bg-sky-900 dark:text-sky-100" title="信頼済みIPを含む行">信頼: {trust}</span>}{hl ? marked(l.message, hl) : <MaskFree>{l.message}</MaskFree>}</span>
+                    </div>
+                  );
+                })}
+                {lines.length >= 300 && <p className="mt-2 text-xs text-muted">最新300行を表示（さらに絞り込んでください）。</p>}
+              </div>
+            </div>
+          )}
+        </>);
+      })()}
     </div>
   );
 }

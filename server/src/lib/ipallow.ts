@@ -98,3 +98,26 @@ export function parseAllowList(text: string): { ok: string[]; bad: string[] } {
   }
   return { ok: [...new Set(ok)], bad };
 }
+
+// --- Trusted-IP (analysis/display exclusion) helpers. Client-safe (no Node deps). ---
+export type TrustedIp = { cidr: string; label?: string };
+// Is a single address within any trusted network?
+export function isTrusted(ip: string, trusted: TrustedIp[] | null | undefined): boolean {
+  if (!ip || !trusted?.length) return false;
+  return ipAllowed(ip, trusted.map((t) => t.cidr));
+}
+const IP_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b/g;
+// Candidate IPv4/IPv6 addresses embedded in free log text.
+export function extractIps(text: string): string[] { return text ? (text.match(IP_RE) ?? []) : []; }
+// Does a free-text log line contain any trusted IP? (for raw-log filtering where the IP is in the message)
+export function textHasTrusted(text: string, trusted: TrustedIp[] | null | undefined): boolean {
+  if (!trusted?.length || !text) return false;
+  for (const ip of extractIps(text)) if (isTrusted(ip, trusted)) return true;
+  return false;
+}
+// The trusted IP (if any) found in the text — for a tooltip/label on a highlighted row.
+export function trustedLabel(text: string, trusted: TrustedIp[] | null | undefined): string | null {
+  if (!trusted?.length || !text) return null;
+  for (const ip of extractIps(text)) { const m = trusted.find((t) => ipAllowed(ip, [t.cidr])); if (m) return m.label || m.cidr; }
+  return null;
+}

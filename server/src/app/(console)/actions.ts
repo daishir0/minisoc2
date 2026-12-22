@@ -84,7 +84,19 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
     diskGuardPercent: num('diskGuardPercent', 50, 99, cur.diskGuardPercent),
     diskUsageAlertPercent: num('diskUsageAlertPercent', 50, 99, cur.diskUsageAlertPercent ?? 90),
     digestHour: num('digestHour', -1, 23, cur.digestHour ?? 8),
-    ignoreIps: String(fd.get('ignoreIps') ?? '').split(/[\s,]+/).map((x) => x.trim()).filter((x) => /^[0-9a-fA-F:.]+$/.test(x)).slice(0, 200),
+    ignoreIps: [], // deprecated — migrated into trustedIps
+    trustedIps: fd.get('trustedSection') === '1'
+      ? (() => {
+          const cidrs = fd.getAll('trustedCidr').map(String);
+          const labels = fd.getAll('trustedLabel').map(String);
+          const out: { cidr: string; label: string }[] = [];
+          for (let i = 0; i < cidrs.length; i++) {
+            const c = parseAllowList(cidrs[i]).ok[0]; // validate as IP/CIDR
+            if (c) out.push({ cidr: c, label: labels[i]?.trim().slice(0, 40) ?? '' });
+          }
+          return out.slice(0, 200);
+        })()
+      : (cur.trustedIps ?? []),
     osvCacheHours: num('osvCacheHours', 1, 168, cur.osvCacheHours),
     defaultAllowedIps: parseAllowList(String(fd.get('defaultAllowedIps') ?? '')).ok.slice(0, 200),
     // Web-analytics thresholds: no form fields yet, preserved from current (defaults in DEFAULT_POLICY).
@@ -888,9 +900,9 @@ export async function trustIp(fd: FormData): Promise<void> {
   const ip = String(fd.get('ip') ?? '').trim();
   if (!/^[0-9a-fA-F:.]{3,45}$/.test(ip)) return;
   const policy = await getPolicy();
-  if (!(policy.ignoreIps ?? []).includes(ip)) await setSetting('policy', { ...policy, ignoreIps: [...(policy.ignoreIps ?? []), ip] });
+  if (!(policy.trustedIps ?? []).some((t) => t.cidr === ip)) await setSetting('policy', { ...policy, ignoreIps: [], trustedIps: [...(policy.trustedIps ?? []), { cidr: ip, label: '' }] });
   await q("UPDATE alerts SET status='ack' WHERE status='open' AND kind='log' AND title LIKE $1", [`%${ip}%`]);
-  await opsEvent(`${ip} を既知のIPとして登録`);
+  await opsEvent(`${ip} を信頼済みIPとして登録`);
   revalidatePath('/alerts');
   revalidatePath('/');
 }

@@ -4,6 +4,8 @@
 import { q } from './db';
 import { raiseAlert } from './alerts';
 import { matchIps } from './ioc';
+import { getPolicy } from './settings';
+import { isTrusted } from './ipallow';
 
 const SEV: Record<string, 'critical' | 'high' | 'medium'> = { c2: 'critical', malware: 'critical', scanner: 'medium', spam: 'low' as 'medium', tor: 'medium' };
 const CAT_LABEL: Record<string, string> = { c2: 'C2', malware: 'マルウェア', scanner: '攻撃基盤', spam: 'スパム', tor: 'Tor' };
@@ -18,11 +20,13 @@ export async function scanOutbound(): Promise<number> {
   if (!rows.length) return 0;
   const hits = await matchIps(rows.map((r) => r.raddr));
   if (!hits.size) return 0;
+  const trusted = (await getPolicy()).trustedIps ?? [];
   let n = 0;
   const fired = new Set<string>();
   for (const r of rows) {
     const h = hits.get(r.raddr);
     if (!h?.length) continue;
+    if (isTrusted(r.raddr, trusted)) continue; // trusted network — not a threat
     const cat = h.map((x) => x.category).includes('c2') ? 'c2' : (h[0]?.category ?? '');
     const sev = SEV[cat] ?? 'high';
     const sources = [...new Set(h.map((x) => x.source))].join(', ');

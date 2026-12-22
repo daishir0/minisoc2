@@ -69,7 +69,7 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
       {/* raw logs (client, in-place) */}
       <div id="raw" className="scroll-mt-20">
         <Card title={`生ログ（条件連動・最大300行／保存 ${policy.logRetentionDays}日）`}>
-          <RawLogs hosts={hostMap} ruleTitles={ruleTitleMap} vhosts={vhostList} retentionDays={policy.logRetentionDays} initialHost={hostOk} />
+          <RawLogs hosts={hostMap} ruleTitles={ruleTitleMap} vhosts={vhostList} retentionDays={policy.logRetentionDays} initialHost={hostOk} trustedIps={policy.trustedIps ?? []} />
         </Card>
       </div>
     </>
