@@ -1,4 +1,5 @@
 import { CRITICALITY, EXPOSURE } from '@/lib/systemmeta';
+import { Masked } from '@/components/Mask';
 import { saveSystem } from '../actions';
 
 export interface SystemFormValues {
@@ -36,7 +37,7 @@ export function SystemForm({ v, hosts }: { v: SystemFormValues; hosts?: { id: st
       {hosts && (
         <Row label="ホスト">
           <select name="host" className="input" defaultValue={v.hostId} required>
-            {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+            {hosts.map((h) => <option key={h.id} value={h.id}><Masked kind="host" k={h.id}>{h.name}</Masked></option>)}
           </select>
         </Row>
       )}

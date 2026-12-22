@@ -86,7 +86,7 @@ export function SbomBrowser({ hosts, ecos, projects, initialLicense = '', initia
         <a href={csvHref()} className="btn-ghost text-xs">⬇ CSV（絞り込み）</a>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {!controlledHost && <select value={host} onChange={(e) => { setHost(e.target.value); setProject(''); }} className="input w-auto text-sm"><option value="">全ホスト</option>{hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}</select>}
+        {!controlledHost && <select value={host} onChange={(e) => { setHost(e.target.value); setProject(''); }} className="input w-auto text-sm"><option value="">全ホスト</option>{hosts.map((h) => <option key={h.id} value={h.id}><Masked kind="host" k={h.id}>{h.name}</Masked></option>)}</select>}
         {projOpts.length > 0 && (
           <select value={project} onChange={(e) => setProject(e.target.value)} className="input w-auto text-sm">
             <option value="">全プロジェクト</option>

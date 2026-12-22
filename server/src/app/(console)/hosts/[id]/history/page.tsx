@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
+import { Masked } from '@/components/Mask';
 import { HostTabs } from '@/components/HostTabs';
 import { Card, Kev, Sev, ago, vulnLink } from '@/components/ui';
 import { q, q1 } from '@/lib/db';
@@ -73,9 +74,9 @@ export default async function HistoryPage({ params }: { params: Promise<{ id: st
 
   return (
     <>
-      <Breadcrumbs items={[CRUMB.home, CRUMB.assets, CRUMB.hosts, { label: h.name, href: `/hosts/${h.id}` }, { label: '対処の記録' }]} />
+      <Breadcrumbs items={[CRUMB.home, CRUMB.assets, CRUMB.hosts, { label: h.name, href: `/hosts/${h.id}`, mask: 'host' }, { label: '対処の記録' }]} />
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold"><span className="text-muted">{h.name}</span> の対処の記録</h1>
+        <h1 className="text-xl font-semibold"><span className="text-muted"><Masked kind="host" k={h.id}>{h.name}</Masked></span> の対処の記録</h1>
       </div>
       <HostTabs id={id} />
 

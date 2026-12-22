@@ -2,6 +2,7 @@ import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { CveSearch } from '@/components/CveSearch';
+import { Masked } from '@/components/Mask';
 import { Card, Kev, Sev, ago } from '@/components/ui';
 import { lookupCve, normalizeCve, type HostState } from '@/lib/cvelookup';
 import { q } from '@/lib/db';
@@ -89,7 +90,7 @@ export default async function CveDetail({ params, searchParams }: { params: Prom
           {v.hosts.map((h) => (
             <li key={h.hostId} className="py-3">
               <div className="flex flex-wrap items-baseline gap-2">
-                <Link href={`/hosts/${h.hostId}`} className="font-medium text-accent">{h.host}</Link>
+                <Link href={`/hosts/${h.hostId}`} className="font-medium text-accent"><Masked kind="host" k={h.hostId}>{h.host}</Masked></Link>
                 <span className="text-xs text-muted">{h.os}</span>
                 <span className={`ml-auto text-sm font-semibold ${STATE[h.state].cls}`}>{STATE[h.state].icon} {STATE[h.state].label}</span>
               </div>

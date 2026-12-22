@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { Masked } from '@/components/Mask';
 
 // Per-host process dashboard: suspicious alerts, memory (stacked RSS by top process) and CPU time series,
 // a searchable ps inventory, and per-PID CPU/RSS trends — all from /api/processes (host_proc snapshots).
@@ -184,7 +185,7 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
       <div className="flex flex-wrap items-center gap-2">
         {!controlled && (
           <select value={host} onChange={(e) => setHost(e.target.value)} className="input w-auto text-sm">
-            {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}（{h.kind}）</option>)}
+            {hosts.map((h) => <option key={h.id} value={h.id}><Masked kind="host" k={h.id}>{h.name}</Masked>（{h.kind}）</option>)}
           </select>
         )}
         <span className="text-xs text-muted">{loading ? '読み込み中…' : d?.scans?.length ? `直近 ${d.scans.length} スキャン` : (host ? 'このホストのプロセス情報はまだありません' : '')}</span>
