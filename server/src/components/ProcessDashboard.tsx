@@ -215,10 +215,15 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
     ? frame.procs.map((p) => ({ usr: p.user, pid: p.pid, cpu: Math.round(p.cpu * 10) / 10, rssMb: Math.round(p.rss / 1024), stat: '', cmd: p.cmd, conn: conns[p.pid]?.length ?? 0 }))
     : (d?.ps ?? []).map((p) => ({ usr: p.usr, pid: p.pid, cpu: p.cpu, rssMb: p.rssMb, stat: p.stat, cmd: p.cmd, deleted: p.deleted, conn: conns[p.pid]?.length ?? 0 }));
   const filtered = baseRows.filter((p) => { const s = q.trim().toLowerCase(); return !s || p.cmd.toLowerCase().includes(s) || p.usr.toLowerCase().includes(s); });
-  const ps = sortK ? [...filtered].sort((a, b) => {
-    const num = sortK === 'pid' || sortK === 'cpu' || sortK === 'rssMb' || sortK === 'conn';
-    const c = num ? (a[sortK] as number) - (b[sortK] as number) : String(a[sortK]).localeCompare(String(b[sortK]));
-    return c * sortDir;
+  // Default the live view to %CPU desc so the processes that actually move surface at the top (the agent's
+  // raw order is low-pid idle daemons first, which makes the ticking values easy to miss). An explicit
+  // column sort overrides this.
+  const sk: PsKey | '' = sortK || (live ? 'cpu' : '');
+  const skDir = sortK ? sortDir : -1;
+  const ps = sk ? [...filtered].sort((a, b) => {
+    const num = sk === 'pid' || sk === 'cpu' || sk === 'rssMb' || sk === 'conn';
+    const c = num ? (a[sk] as number) - (b[sk] as number) : String(a[sk]).localeCompare(String(b[sk]));
+    return c * skDir;
   }) : filtered;
   const onSort = (k: PsKey) => {
     if (sortK === k) setSortDir((dr) => (dr * -1) as 1 | -1);
@@ -226,13 +231,14 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
   };
   const Th = ({ k, label, className = '' }: { k: PsKey; label: string; className?: string }) => (
     <th onClick={() => onSort(k)} className={`cursor-pointer select-none hover:text-fg ${className}`} title="クリックで並び替え">
-      {label}{sortK === k ? <span className="ml-0.5">{sortDir === 1 ? '▲' : '▼'}</span> : <span className="ml-0.5 opacity-30">↕</span>}
+      {label}{sk === k ? <span className="ml-0.5">{skDir === 1 ? '▲' : '▼'}</span> : <span className="ml-0.5 opacity-30">↕</span>}
     </th>
   );
   const pid = d?.pids?.[sel];
 
   return (
     <div className="space-y-4">
+      <style>{`@keyframes cellflash{0%{background-color:rgba(250,204,21,.7)}100%{background-color:transparent}}.cellflash{display:inline-block;border-radius:3px;padding:0 2px;animation:cellflash 1s ease-out}`}</style>
       <div className="flex flex-wrap items-center gap-2">
         {!controlled && (
           <select value={host} onChange={(e) => setHost(e.target.value)} className="input w-auto text-sm">
@@ -306,8 +312,11 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
               const pc = conns[p.pid] ?? [];
               return (
               <tr key={p.pid}>
-                <td>{p.usr}</td><td>{p.pid}</td><td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{p.cpu}</td><td>{p.rssMb}M</td><td>{p.stat}</td>
-                <td className="whitespace-nowrap">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</td>
+                <td>{p.usr}</td><td>{p.pid}</td>
+                <td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{live ? <span key={p.cpu} className="cellflash">{p.cpu}</span> : p.cpu}</td>
+                <td>{live ? <span key={p.rssMb} className="cellflash">{p.rssMb}M</span> : `${p.rssMb}M`}</td>
+                <td>{p.stat}</td>
+                <td className="whitespace-nowrap">{live ? <span key={pc.length} className="cellflash">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</span> : (pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>)}</td>
                 <td className="max-w-[320px] truncate" title={p.cmd}>{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
               </tr>);
             })}</tbody></table>
