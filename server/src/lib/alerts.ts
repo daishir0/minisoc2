@@ -18,6 +18,11 @@ export interface NewAlert {
   status?: 'open' | 'resolved';
 }
 
+// Alerts worth a live toast in the console. Excludes plain `vuln` (bulk CVE matching can create hundreds at
+// once — those belong on the dashboard, not as popups); KEV and the detect-side kinds do pop.
+const TOAST_KINDS = new Set(['kev', 'watch', 'stale', 'feed', 'disk', 'proc', 'crypto', 'netconn', 'incident', 'scan', 'log', 'baseline', 'agent']);
+const toastWorthy = (kind: string, sev: string) => kind !== 'vuln' && (sev === 'critical' || sev === 'high' || TOAST_KINDS.has(kind));
+
 // Idempotent: the same dedupe key never creates a second alert.
 export async function raiseAlert(a: NewAlert): Promise<boolean> {
   const r = await q1<{ id: string }>(
@@ -25,6 +30,12 @@ export async function raiseAlert(a: NewAlert): Promise<boolean> {
      ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
     [a.kind, a.severity, a.hostId ?? null, nul(a.title).slice(0, 500), nul(a.detail ?? '').slice(0, 10000), nul(a.dedupeKey).slice(0, 1000), a.status ?? 'open'],
   );
+  // Only a genuinely new alert (not a dedupe hit) notifies the live toast feed; the worker relays it to
+  // connected consoles over SSE. Fire-and-forget — the notify never blocks or fails the alert.
+  if (r && toastWorthy(a.kind, a.severity)) {
+    const ev = JSON.stringify({ id: r.id, kind: a.kind, severity: a.severity, hostId: a.hostId ?? null, title: nul(a.title).slice(0, 200), at: Date.now() });
+    try { await q("SELECT pg_notify('alert_new', $1)", [ev]); } catch { /* best effort */ }
+  }
   return !!r;
 }
 

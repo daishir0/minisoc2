@@ -5,8 +5,12 @@
 // collect_requested flag remain the reliable fallback when the socket is down.
 import { WebSocketServer, WebSocket } from 'ws';
 import { Client } from 'pg';
-import { q } from '../src/lib/db';
+import { q, q1 } from '../src/lib/db';
 import { safeEqual, sha256hex } from '../src/lib/secrets';
+import { ingestLogs } from '../src/lib/logs';
+import type { HostRow } from '../src/lib/ingest';
+import type { LogBatch, LogEntry } from '../src/lib/payload';
+import { publish as livePublish, startLiveServer, rearm as liveRearm } from './live-hub';
 
 type Verb = 'collect' | 'rematch' | 'update' | 'config';
 const VERBS = new Set<Verb>(['collect', 'rematch', 'update', 'config']);
@@ -45,6 +49,15 @@ export function isOnline(hostId: string): boolean {
   return !!ws && ws.readyState === WebSocket.OPEN;
 }
 
+// Send an arbitrary envelope to a connected host (used by the live hub for live:on / live:off). Bypasses
+// the agent_cmd verb whitelist on purpose — these are internal, never driven by an untrusted NOTIFY.
+function sendToAgent(hostId: string, type: string, payload: Record<string, unknown> = {}): boolean {
+  const ws = conns.get(hostId);
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  sendEnv(ws, type, payload);
+  return true;
+}
+
 async function authenticate(token: string): Promise<string | null> {
   const id = token.split('.')[0];
   if (!/^[0-9a-f-]{36}$/.test(id)) return null;
@@ -66,6 +79,11 @@ async function startListener(): Promise<void> {
   const connect = async () => {
     const c = new Client({ connectionString: process.env.DATABASE_URL });
     c.on('notification', (msg) => {
+      if (msg.channel === 'alert_new') {
+        // A newly-created important alert (raiseAlert NOTIFYs it): fan out to the global live toast feed.
+        try { livePublish('alerts', '', JSON.parse(String(msg.payload ?? '{}'))); } catch { /* ignore */ }
+        return;
+      }
       const [hostId, verb] = String(msg.payload ?? '').split(':');
       if (!hostId || !VERBS.has(verb as Verb)) return;
       void pushToHost(hostId, verb as Verb).then((ok) => log(`notify ${verb} ${hostId.slice(0, 8)} -> ${ok ? 'delivered' : 'offline'}`));
@@ -73,7 +91,8 @@ async function startListener(): Promise<void> {
     c.on('error', (e) => { log('listen client error', e instanceof Error ? e.message : e); try { c.end(); } catch { /* */ } setTimeout(() => void connect(), 5000); });
     await c.connect();
     await c.query('LISTEN agent_cmd');
-    log('listening on agent_cmd');
+    await c.query('LISTEN alert_new');
+    log('listening on agent_cmd, alert_new');
   };
   await connect();
 }
@@ -81,7 +100,7 @@ async function startListener(): Promise<void> {
 export async function startWsHub(): Promise<void> {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: PORT });
 
-  wss.on('connection', (ws: WebSocket & { isAlive?: boolean; hostId?: string }) => {
+  wss.on('connection', (ws: WebSocket & { isAlive?: boolean; hostId?: string; hostRow?: HostRow }) => {
     ws.isAlive = true;
     let buffer = '';
     const authTimer = setTimeout(() => { if (!ws.hostId) { try { ws.close(); } catch { /* */ } } }, 10_000);
@@ -103,10 +122,15 @@ export async function startWsHub(): Promise<void> {
             if (!hostId) { sendEnv(ws, 'denied'); try { ws.close(); } catch { /* */ } return; }
             clearTimeout(authTimer);
             ws.hostId = hostId;
+            // Cache the full host row for live log ingestion (live frames reuse ingestLogs, §live-hub).
+            try {
+              ws.hostRow = (await q1<HostRow>('SELECT id, name, hostname, baseline_done, disabled, state, system_roots, allowed_ips FROM hosts WHERE id=$1', [hostId])) ?? undefined;
+            } catch { /* non-fatal; live log ingest just skips until next connect */ }
             const prev = conns.get(hostId);
             if (prev && prev !== ws) { try { prev.close(); } catch { /* */ } }
             conns.set(hostId, ws);
             await markSeen(hostId);
+            liveRearm(hostId); // resume any live streams whose viewers are still watching
             sendEnv(ws, 'welcome');
             // deliver a queued config push that missed the host while it was offline
             try {
@@ -115,8 +139,24 @@ export async function startWsHub(): Promise<void> {
             } catch { /* best effort */ }
             log(`online ${hostId.slice(0, 8)} (${conns.size} connected)`);
           })();
+        } else if (ws.hostId && env.type === 'logs' && ws.hostRow) {
+          // Live-tailed log lines. Route through the SAME ingestLogs path so detection, raw storage and
+          // the ingest_dedup hash gate all apply — a line delivered live is never double-counted against
+          // the hourly batch, and never bypasses the rules. Then echo a bounded copy to live viewers.
+          const payload = env.payload as { entries?: LogEntry[] } | undefined;
+          const entries = Array.isArray(payload?.entries) ? payload.entries.slice(0, 5000) : [];
+          if (entries.length) {
+            const batch: LogBatch = { schema: 1, agentVersion: 'live', entries, truncated: 0 };
+            void ingestLogs(ws.hostRow, batch).catch(() => { /* best effort; hourly batch is the source of truth */ });
+            livePublish('logs', ws.hostId, { entries: entries.slice(0, 500) });
+          }
+        } else if (ws.hostId && env.type === 'procs') {
+          // Ephemeral process snapshot: display only, never persisted (host_proc keeps its own cadence).
+          livePublish('procs', ws.hostId, env.payload ?? {});
+        } else if (ws.hostId && env.type === 'exec') {
+          livePublish('exec', ws.hostId, env.payload ?? {});
         }
-        // agents send nothing else of interest in Phase 1 (reports go over HTTPS as before)
+        // anything else is ignored (full reports still travel over HTTPS as before)
       }
     });
 
@@ -138,5 +178,6 @@ export async function startWsHub(): Promise<void> {
   wss.on('close', () => clearInterval(ping));
 
   await startListener();
+  startLiveServer(sendToAgent); // browser-facing live SSE + per-host viewer lease (sends live:on/off)
   log(`hub listening on 127.0.0.1:${PORT}`);
 }

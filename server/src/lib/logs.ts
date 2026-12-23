@@ -8,6 +8,7 @@ import type { LogBatch } from './payload';
 import { recordEvent } from './events';
 import { matchLine, type Hit } from './rules';
 import { getSigmaRules, matchSigma } from './sigma';
+import { getRuleOverrides, type RuleOverride } from './ruleconfig';
 import { getPolicy, getSetting } from './settings';
 import { isTrusted } from './ipallow';
 
@@ -142,13 +143,16 @@ export async function ingestLogs(host: HostRow, batch: LogBatch): Promise<{ line
 
   // 3. detection rules: the curated high-signal rules plus compiled Sigma (SigmaHQ) rules
   const sigma = await getSigmaRules();
+  const overrides = await getRuleOverrides();
+  const disabled = new Set<string>();
+  for (const [id, o] of overrides) if (!o.enabled) disabled.add(id);
   const hits: Hit[] = [];
   for (const e of entries) {
     const ts = e.t && !Number.isNaN(Date.parse(e.t)) ? new Date(e.t) : now;
-    hits.push(...matchLine(e.s, e.m, ts));
+    hits.push(...matchLine(e.s, e.m, ts, disabled));
     if (sigma.length) hits.push(...matchSigma(sigma, e.s, e.m, ts));
   }
-  if (hits.length) await handleHits(host, hits, firstBatch);
+  if (hits.length) await handleHits(host, hits, firstBatch, overrides);
 
   await q('INSERT INTO log_batches(host_id, lines, bytes, stored_raw, truncated) VALUES ($1,$2,$3,$4,$5)', [
     host.id, entries.length, entries.reduce((s, e) => s + e.m.length, 0), !paused, Math.max(0, Number(batch.truncated) || 0),
@@ -213,7 +217,7 @@ async function logEvent(host: HostRow, severity: string, title: string, sample: 
   await recordEvent({ hostId: host.id, kind: 'log', important: severity === 'critical', title: title.replace(/^\[[^\]]+\] /, `${host.name}：`), detail: sample.slice(0, 500) });
 }
 
-async function handleHits(host: HostRow, hits: Hit[], firstBatch: boolean): Promise<void> {
+async function handleHits(host: HostRow, hits: Hit[], firstBatch: boolean, overrides: Map<string, RuleOverride>): Promise<void> {
   await tx(async (c) => {
     for (let i = 0; i < hits.length; i += 2000) {
       const ch = hits.slice(i, i + 2000);
@@ -239,15 +243,26 @@ async function handleHits(host: HostRow, hits: Hit[], firstBatch: boolean): Prom
 
   // group hits per rule + group value
   const trusted = (await getPolicy()).trustedIps ?? [];
+  // A rule alerts unless the operator set it to notify='off'; when no override exists the code's
+  // `alert` flag decides (fail2ban_ban / kernel_segfault record hits only). trustedIps still suppress.
+  const alertOff = (ruleId: string, codeAlert?: boolean) => {
+    const o = overrides.get(ruleId);
+    return o?.notify != null ? o.notify === 'off' : codeAlert === false;
+  };
   const groups = new Map<string, Hit[]>();
   for (const h of hits) {
-    if (h.rule.alert === false || isTrusted(h.grp, trusted)) continue;
+    if (alertOff(h.rule.id, h.rule.alert) || isTrusted(h.grp, trusted)) continue;
     const k = `${h.rule.id}\u0000${h.grp}`;
     groups.set(k, [...(groups.get(k) ?? []), h]);
   }
   for (const list of groups.values()) {
     const { rule, grp } = list[0];
     const last = list[list.length - 1];
+    const o = overrides.get(rule.id);
+    const sev = (o?.severity ?? rule.severity) as Hit['rule']['severity'];
+    const thr = o?.thresholdCount != null && o?.windowMin != null
+      ? { count: o.thresholdCount, windowMin: o.windowMin }
+      : rule.threshold;
     const label = `[${host.name}] ${rule.title}${grp ? `：${grp}` : ''}`;
     if (rule.firstSeen) {
       const r = await q1<{ inserted: boolean }>(
@@ -256,24 +271,24 @@ async function handleHits(host: HostRow, hits: Hit[], firstBatch: boolean): Prom
         [host.id, rule.firstSeen, grp],
       );
       if (r?.inserted && !firstBatch) {
-        await logEvent(host, rule.severity, label, last.sample);
-        await raiseAlert({ kind: 'log', severity: rule.severity, hostId: host.id, title: label, detail: last.sample, dedupeKey: `log:${rule.id}:${host.id}:${grp}` });
+        await logEvent(host, sev, label, last.sample);
+        await raiseAlert({ kind: 'log', severity: sev, hostId: host.id, title: label, detail: last.sample, dedupeKey: `log:${rule.id}:${host.id}:${grp}` });
       }
-    } else if (rule.threshold) {
-      const { count, windowMin } = rule.threshold;
+    } else if (thr) {
+      const { count, windowMin } = thr;
       const n = await q1<{ n: string }>(
         "SELECT count(*) AS n FROM log_hits WHERE host_id=$1 AND rule_id=$2 AND grp=$3 AND ts > $4::timestamptz - ($5 || ' minutes')::interval",
         [host.id, rule.id, grp, last.ts, String(windowMin)],
       );
       if (Number(n?.n ?? 0) >= count) {
         const bucket = Math.floor(last.ts.getTime() / (windowMin * 60_000));
-        await logEvent(host, rule.severity, `${label}（${windowMin}分で${n?.n}件）`, last.sample);
-        await raiseAlert({ kind: 'log', severity: rule.severity, hostId: host.id, title: `${label}（${windowMin}分で${n?.n}件）`, detail: last.sample, dedupeKey: `log:${rule.id}:${host.id}:${grp}:${bucket}` });
+        await logEvent(host, sev, `${label}（${windowMin}分で${n?.n}件）`, last.sample);
+        await raiseAlert({ kind: 'log', severity: sev, hostId: host.id, title: `${label}（${windowMin}分で${n?.n}件）`, detail: last.sample, dedupeKey: `log:${rule.id}:${host.id}:${grp}:${bucket}` });
       }
     } else {
       const hour = Math.floor(last.ts.getTime() / 3600_000);
-      await logEvent(host, rule.severity, list.length > 1 ? `${label}（${list.length}件）` : label, last.sample);
-      await raiseAlert({ kind: 'log', severity: rule.severity, hostId: host.id, title: list.length > 1 ? `${label}（${list.length}件）` : label, detail: last.sample, dedupeKey: `log:${rule.id}:${host.id}:${grp}:${hour}` });
+      await logEvent(host, sev, list.length > 1 ? `${label}（${list.length}件）` : label, last.sample);
+      await raiseAlert({ kind: 'log', severity: sev, hostId: host.id, title: list.length > 1 ? `${label}（${list.length}件）` : label, detail: last.sample, dedupeKey: `log:${rule.id}:${host.id}:${grp}:${hour}` });
     }
   }
 }

@@ -8,6 +8,8 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { loadConfig, saveConfig, minisoc2Home, type AgentConfig } from './config.js';
 import { killOtherWaits, writeWaitState, scheduleInstall } from './schedule.js';
+import { createLogFollower } from './collect/logs.js';
+import { collectProcesses, collectSys } from './collect/process.js';
 
 // A server-pushed config may set ANY collection field, including scope-expanding ones (scanPaths,
 // aidePaths, logFiles). This is deliberate and gated on the SERVER: the dashboard requires the operator
@@ -52,6 +54,42 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
   let collecting = false;
   let ws: WebSocket | null = null;
 
+  // Live streaming (view-gated by the server via live:on/off). Overhead exists ONLY while a viewer is
+  // watching; when idle the agent stays in normal hourly-batch mode. `send` targets the current socket and
+  // becomes a no-op while disconnected; follow loops are torn down on disconnect and re-armed by the server
+  // (it re-sends live:on on reconnect if viewers remain).
+  type LiveCh = 'logs' | 'procs' | 'exec';
+  let send: (type: string, payload: Record<string, unknown>) => void = () => { /* no socket yet */ };
+  const follow: Record<LiveCh, ReturnType<typeof setInterval> | null> = { logs: null, procs: null, exec: null };
+  const stopFollow = (ch: LiveCh) => { if (follow[ch]) { clearInterval(follow[ch]!); follow[ch] = null; console.log(`[wait] live:off ${ch}`); } };
+  const stopAllFollow = () => { (['logs', 'procs', 'exec'] as LiveCh[]).forEach(stopFollow); };
+  const startFollow = (ch: LiveCh) => {
+    if (follow[ch]) return;
+    if (ch === 'logs') {
+      const f = createLogFollower(cfg);
+      const tick = async () => { try { const e = await f.tick(); if (e.length) send('logs', { entries: e.slice(0, 1000) }); } catch { /* best effort */ } };
+      follow.logs = setInterval(() => void tick(), 3000);
+      void tick();
+      console.log('[wait] live:on logs');
+    } else if (ch === 'procs') {
+      const tick = async () => {
+        try {
+          const procs = await collectProcesses([]);
+          const sys = await collectSys([]);
+          send('procs', {
+            scannedAt: new Date().toISOString(),
+            sys: sys ? { memUsedKb: sys.memTotalKb - sys.memAvailableKb, memTotalKb: sys.memTotalKb, swapUsedKb: sys.swapTotalKb - sys.swapFreeKb, swapTotalKb: sys.swapTotalKb, ncpu: sys.ncpu } : null,
+            procs: procs.slice(0, 120).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd.slice(0, 200) })),
+          });
+        } catch { /* best effort */ }
+      };
+      follow.procs = setInterval(() => void tick(), 4000);
+      void tick();
+      console.log('[wait] live:on procs');
+    }
+    // 'exec' (auditd EDR) streaming is added in a later phase; the server already accepts the frames.
+  };
+
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.on(sig, () => { stopped = true; try { ws?.close(); } catch { /* */ } process.exit(0); });
   }
@@ -82,11 +120,12 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
     // journal, instead of the intended in-process exponential-backoff reconnect. terminate() also drops any
     // half-open socket so the loop can back off cleanly.
     let settled = false;
-    const done = () => { if (settled) return; settled = true; if (alive) clearInterval(alive); try { sock.terminate(); } catch { /* */ } resolve(); };
+    const done = () => { if (settled) return; settled = true; if (alive) clearInterval(alive); send = () => { /* socket gone */ }; stopAllFollow(); try { sock.terminate(); } catch { /* */ } resolve(); };
 
     sock.on('open', () => {
       attempt = 0;
       last = Date.now();
+      send = (type, payload) => { try { if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ v: 1, type, payload }) + '\n'); } catch { /* ignore */ } };
       sock.send(JSON.stringify({ v: 1, type: 'hello', payload: { token: cfg.hostToken, version } }) + '\n');
       // if the server stops pinging (dead peer / NAT drop), reconnect
       alive = setInterval(() => { if (Date.now() - last > 90_000) { try { sock.terminate(); } catch { /* */ } } }, 30_000);
@@ -110,6 +149,8 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
           else console.log('[wait] config push ignored (no applicable fields)');
         }
         else if (env.type === 'rematch') { /* server-side only; nothing to do on the host */ }
+        else if (env.type === 'live:on') { const ch = String(env.payload?.ch ?? ''); if (ch === 'logs' || ch === 'procs' || ch === 'exec') startFollow(ch); }
+        else if (env.type === 'live:off') { const ch = String(env.payload?.ch ?? ''); if (ch === 'logs' || ch === 'procs' || ch === 'exec') stopFollow(ch); }
       }
     });
     sock.on('close', done);

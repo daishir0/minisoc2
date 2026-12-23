@@ -110,9 +110,10 @@ export interface Hit {
   sample: string;
 }
 
-export function matchLine(source: string, message: string, ts: Date): Hit[] {
+export function matchLine(source: string, message: string, ts: Date, disabled?: Set<string>): Hit[] {
   const hits: Hit[] = [];
   for (const rule of RULES) {
+    if (disabled?.has(rule.id)) continue;
     if (rule.source && !rule.source.test(source)) continue;
     const m = rule.pattern.exec(message);
     if (!m) continue;

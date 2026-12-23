@@ -112,6 +112,34 @@ async function collectFile(cfg: AgentConfig, path: string, st: LogState, next: L
   next.files[path] = { ino, offset };
 }
 
+// Live follow: return only the NEW lines since the previous tick, keeping an in-memory position seeded
+// from the committed cursor. It deliberately NEVER writes logstate.json — the hourly batch stays the
+// authoritative cursor, so nothing is ever lost if the socket drops, and the server's ingest_dedup drops
+// any lines that both the live stream and the next batch happen to carry. Per-tick bytes are capped so a
+// burst can't produce a huge frame.
+export function createLogFollower(cfg: AgentConfig): { tick: () => Promise<LogEntry[]> } {
+  let st = loadState();
+  const PER_TICK = 1024 * 1024;
+  return {
+    async tick(): Promise<LogEntry[]> {
+      const next: LogState = { ...st, files: { ...st.files } };
+      const out: LogEntry[] = [];
+      const budget = { bytes: PER_TICK };
+      try {
+        if (cfg.journal) await collectJournal(cfg, st, next, out, budget, []);
+        for (const pattern of cfg.logFiles) {
+          for (const path of await expand(cfg, pattern)) {
+            if (budget.bytes <= 0) break;
+            await collectFile(cfg, path, st, next, out, budget);
+          }
+        }
+      } catch { /* best effort — the hourly batch still carries everything */ }
+      st = next;
+      return out;
+    },
+  };
+}
+
 export async function collectLogs(cfg: AgentConfig, errors: CollectError[]): Promise<LogCollection> {
   const st = loadState();
   const next: LogState = { ...st, files: { ...st.files } };
