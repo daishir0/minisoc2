@@ -12,7 +12,7 @@ import { syncWordfence } from '../src/lib/wordfence';
 import { syncWpscanEnrich } from '../src/lib/wpscan';
 import { syncSigma } from '../src/lib/sigma';
 import { syncRuntimeReleases, syncPhpReleases, syncNodeReleases } from '../src/lib/runtime';
-import { pollPull } from '../src/lib/pullssh';
+import { pollPull, persistPullProcs } from '../src/lib/pullssh';
 import { fetchExternal, lookupCve } from '../src/lib/cvelookup';
 import { dropOldPartitions, ensurePartition, pruneLogSeen } from '../src/lib/logs';
 import { matchHost } from '../src/lib/match';
@@ -123,6 +123,18 @@ async function feeds() {
         await recordEvent({ kind: 'health', important: true, title });
       }
     }
+  }
+}
+
+// Continuous process-threat detection for pull hosts, independent of anyone viewing: SSH-sample ps and
+// persist it so procScan evaluates fresh data every few minutes (not just at the hourly full poll). ps is a
+// live reading so this gives pull hosts the same ongoing process detection quality as agent (push) hosts.
+async function pullProcWatch() {
+  const hosts = await q<{ host_id: string; name: string }>(
+    'SELECT t.host_id, h.name FROM pull_targets t JOIN hosts h ON h.id=t.host_id WHERE NOT h.disabled');
+  for (const h of hosts) {
+    try { const n = await persistPullProcs(h.host_id); if (n) log(`pullProcWatch ${h.name}: ${n} procs`); }
+    catch (e) { log(`pullProcWatch ${h.name} failed: ${errMsg(e)}`); }
   }
 }
 
@@ -763,6 +775,7 @@ async function tick(n: number) {
     // in their own detached loop (see main) so a slow upstream can never stall matchPending — the job
     // that turns a fresh collection into updated findings — and delay remediation showing as resolved.
     ['pollPullHosts', pollPullHosts, 5],
+    ['pullProcWatch', pullProcWatch, 10],
     ['dailyRematch', dailyRematch, 10],
     ['fileDailySnapshot', fileDailySnapshot, 10],
     ['notify', async () => {

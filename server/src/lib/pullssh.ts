@@ -451,6 +451,31 @@ export async function pullProcsLive(hostId: string): Promise<LiveProcFrame | nul
   return { scannedAt: new Date().toISOString(), sys, procs };
 }
 
+// Background (viewing-independent) process collection for a pull host: SSH-sample ps and PERSIST it to
+// host_proc / host_sys so the normal procscan detection evaluates fresh data. This is what keeps pull-host
+// threat detection continuous (reverse-shell / webshell / miner / parent-child …) rather than only hourly.
+// Lighter than pollPull (ps only), so it can run every few minutes.
+export async function persistPullProcs(hostId: string): Promise<number> {
+  const f = await pullProcsLive(hostId);
+  if (!f || !f.procs.length) return 0;
+  const at = new Date();
+  const ps = f.procs.slice(0, 5000);
+  await q(
+    `INSERT INTO host_proc(host_id, scanned_at, pid, ppid, usr, cpu, rss_kb, vsz_kb, stat, etime, exe, deleted, cmd)
+     SELECT $1, $2, * FROM unnest($3::int[], $4::int[], $5::text[], $6::real[], $7::bigint[], $8::bigint[], $9::text[], $10::text[], $11::text[], $12::bool[], $13::text[])
+     ON CONFLICT (host_id, scanned_at, pid) DO NOTHING`,
+    [hostId, at, ps.map((p) => p.pid), ps.map((p) => p.ppid), ps.map((p) => p.user), ps.map((p) => p.cpu), ps.map((p) => p.rss), ps.map(() => 0), ps.map(() => ''), ps.map(() => ''), ps.map(() => null), ps.map(() => false), ps.map((p) => p.cmd)],
+  );
+  if (f.sys) {
+    const s = f.sys;
+    await q(
+      'INSERT INTO host_sys(host_id, scanned_at, mem_total_mb, mem_used_mb, swap_total_mb, swap_used_mb, ncpu) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (host_id, scanned_at) DO NOTHING',
+      [hostId, at, Math.round(s.memTotalKb / 1024), Math.round(s.memUsedKb / 1024), Math.round(s.swapTotalKb / 1024), Math.round(s.swapUsedKb / 1024), s.ncpu],
+    );
+  }
+  return ps.length;
+}
+
 export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ ok: boolean; packages?: number; logs?: number; error?: string }> {
   const step: OnPullStep = onStep ?? (() => {});
   // Pull hosts have no agent to time the scan, so measure the server-side SSH collection ourselves — the
