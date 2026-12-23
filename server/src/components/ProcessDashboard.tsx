@@ -21,7 +21,7 @@ interface Data {
 interface LiveProc { pid: number; ppid: number; user: string; cpu: number; rss: number; cmd: string }
 interface LiveFrame { scannedAt: string; sys: { memUsedKb: number; memTotalKb: number; swapUsedKb: number; swapTotalKb: number; ncpu: number } | null; procs: LiveProc[] }
 const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
-type PsKey = 'usr' | 'pid' | 'cpu' | 'rssMb' | 'stat' | 'cmd';
+type PsKey = 'usr' | 'pid' | 'cpu' | 'rssMb' | 'stat' | 'conn' | 'cmd';
 const fmtMB = (v: number) => (v >= 1024 ? (v / 1024).toFixed(1) + 'GB' : v + 'MB');
 
 const SEVC: Record<string, string> = { critical: 'bg-red-600 text-white', high: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200', medium: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200', low: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
@@ -181,8 +181,10 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
     es.onerror = () => { /* EventSource retries */ };
     return () => es.close();
   }, [live, host]);
+  // Outbound connections for pid correlation — loaded for every host (so the normal ps table shows the 接続
+  // column too), and refreshed every 15s while live monitoring is on.
   useEffect(() => {
-    if (!live || !host) { setConns({}); return; }
+    if (!host) { setConns({}); return; }
     let stop = false;
     const load = () => fetch(`/api/netconn?host=${host}`).then((r) => (r.ok ? r.json() : { conns: [] })).then((j) => {
       if (stop) return;
@@ -190,9 +192,10 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
       for (const c of (j.conns ?? [])) if (c.pid) (by[c.pid] ??= []).push({ raddr: c.raddr, rport: c.rport });
       setConns(by);
     }).catch(() => { /* keep previous */ });
-    load(); const iv = setInterval(load, 15_000);
-    return () => { stop = true; clearInterval(iv); };
-  }, [live, host]);
+    load();
+    const iv = live ? setInterval(load, 15_000) : null;
+    return () => { stop = true; if (iv) clearInterval(iv); };
+  }, [host, live]);
 
   useEffect(() => {
     if (!host) return;
@@ -200,9 +203,15 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
     fetch(`/api/processes?host=${host}`).then((r) => r.json()).then((j) => setD(j)).catch(() => setD(null)).finally(() => setLoading(false));
   }, [host]);
 
-  const filtered = (d?.ps ?? []).filter((p) => { const s = q.trim().toLowerCase(); return !s || p.cmd.toLowerCase().includes(s) || p.usr.toLowerCase().includes(s); });
+  // One ps table for the whole screen: it shows the LIVE snapshot while live monitoring is on, otherwise the
+  // latest stored scan. Both rows carry a per-pid outbound-connection count (host_netconn, correlated by pid).
+  interface PsRow { usr: string; pid: number; cpu: number; rssMb: number; stat: string; cmd: string; deleted?: boolean; conn: number }
+  const baseRows: PsRow[] = live && frame
+    ? frame.procs.map((p) => ({ usr: p.user, pid: p.pid, cpu: Math.round(p.cpu * 10) / 10, rssMb: Math.round(p.rss / 1024), stat: '', cmd: p.cmd, conn: conns[p.pid]?.length ?? 0 }))
+    : (d?.ps ?? []).map((p) => ({ usr: p.usr, pid: p.pid, cpu: p.cpu, rssMb: p.rssMb, stat: p.stat, cmd: p.cmd, deleted: p.deleted, conn: conns[p.pid]?.length ?? 0 }));
+  const filtered = baseRows.filter((p) => { const s = q.trim().toLowerCase(); return !s || p.cmd.toLowerCase().includes(s) || p.usr.toLowerCase().includes(s); });
   const ps = sortK ? [...filtered].sort((a, b) => {
-    const num = sortK === 'pid' || sortK === 'cpu' || sortK === 'rssMb';
+    const num = sortK === 'pid' || sortK === 'cpu' || sortK === 'rssMb' || sortK === 'conn';
     const c = num ? (a[sortK] as number) - (b[sortK] as number) : String(a[sortK]).localeCompare(String(b[sortK]));
     return c * sortDir;
   }) : filtered;
@@ -242,8 +251,6 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
             const memPct = sys && sys.memTotalKb ? Math.round((sys.memUsedKb / sys.memTotalKb) * 100) : null;
             const cpuPct = sys && sys.ncpu ? Math.round((cpuTot / (sys.ncpu * 100)) * 100) : null;
             const bar = (pct: number | null) => pct == null ? 'bg-slate-300' : pct >= 90 ? 'bg-red-600' : pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500';
-            const liveQ = q.trim().toLowerCase();
-            const top = [...frame.procs].filter((p) => !liveQ || p.cmd.toLowerCase().includes(liveQ) || p.user.toLowerCase().includes(liveQ)).sort((a, b) => b.cpu - a.cpu).slice(0, 60);
             return (<>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <div className="rounded border border-line bg-panel p-2"><div className="text-[11px] text-muted">CPU合計</div><div className="text-lg font-bold tabular-nums">{Math.round(cpuTot)}%{sys ? <span className="text-xs font-normal text-muted"> / {sys.ncpu * 100}%</span> : ''}</div><div className="mt-1 h-1.5 overflow-hidden rounded bg-bg"><div className={`h-full ${bar(cpuPct)}`} style={{ width: `${Math.min(100, cpuPct ?? 0)}%` }} /></div></div>
@@ -257,21 +264,7 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
                   <Chart scans={cpuHist.map((x) => x.t)} mode="line" h={90} unit="%" pl={34} series={[{ color: 'var(--accent)', vals: cpuHist.map((x) => x.v) }]} maxLine={sys ? { value: sys.ncpu * 100, label: `${sys.ncpu}×100%` } : undefined} />
                 </div>
               )}
-              <div className="overflow-x-auto rounded border border-line bg-panel">
-                <table className="tbl font-mono text-xs"><thead><tr><th>USER</th><th>PID</th><th>%CPU</th><th>RSS</th><th>接続</th><th>COMMAND</th></tr></thead>
-                  <tbody>{top.map((p) => {
-                    const pc = conns[p.pid] ?? [];
-                    return (
-                      <tr key={p.pid}>
-                        <td>{p.user}</td><td>{p.pid}</td>
-                        <td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{Math.round(p.cpu * 10) / 10}</td>
-                        <td>{fmtMB(Math.round(p.rss / 1024))}</td>
-                        <td className="whitespace-nowrap">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</td>
-                        <td className="max-w-[320px] truncate" title={p.cmd}><MaskFree>{p.cmd}</MaskFree></td>
-                      </tr>);
-                  })}</tbody></table>
-              </div>
-              <p className="text-[11px] text-muted">上位60プロセスを%CPU順に表示（上の検索欄で絞り込み）。「接続」はこのホストの最新の外向き通信をPIDで突き合わせたもの。ライブ値は表示専用で保存されません。</p>
+              <p className="text-[11px] text-muted">下の「ps インベントリ」がライブ更新中です（数秒ごと・%CPUやRSSが動きます）。各列クリックで並び替え、「接続」はこのホストの外向き通信をPIDで突き合わせた件数。ライブ値は表示専用で保存されません。</p>
             </>);
           })()}
         </div>
@@ -351,19 +344,22 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
 
       <div className="rounded-lg border border-line p-3">
         <div className="mb-2 flex items-center gap-2">
-          <span className="text-sm font-semibold">ps インベントリ（最新）</span>
+          <span className="text-sm font-semibold">ps インベントリ（{live ? 'ライブ・数秒ごと更新' : '最新'}）{live && <span className="ml-1 inline-block h-2 w-2 animate-pulse rounded-full bg-red-600 align-middle" />}</span>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="プロセス名 / ユーザー" className="input ml-auto w-48 text-xs" />
         </div>
         <div className="max-h-96 overflow-auto rounded border border-line">
-          <table className="tbl font-mono text-xs"><thead><tr><Th k="usr" label="USER" /><Th k="pid" label="PID" /><Th k="cpu" label="%CPU" /><Th k="rssMb" label="RSS" /><Th k="stat" label="STAT" /><Th k="cmd" label="COMMAND" /></tr></thead>
-            <tbody>{ps.map((p) => (
+          <table className="tbl font-mono text-xs"><thead><tr><Th k="usr" label="USER" /><Th k="pid" label="PID" /><Th k="cpu" label="%CPU" /><Th k="rssMb" label="RSS" /><Th k="stat" label="STAT" /><Th k="conn" label="接続" /><Th k="cmd" label="COMMAND" /></tr></thead>
+            <tbody>{ps.map((p) => {
+              const pc = conns[p.pid] ?? [];
+              return (
               <tr key={p.pid}>
                 <td>{p.usr}</td><td>{p.pid}</td><td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{p.cpu}</td><td>{p.rssMb}M</td><td>{p.stat}</td>
+                <td className="whitespace-nowrap">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</td>
                 <td className="max-w-[320px] truncate" title={p.cmd}>{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
-              </tr>))}
-            </tbody></table>
+              </tr>);
+            })}</tbody></table>
         </div>
-        <p className="mt-1 text-xs text-muted">{ps.length} / {d?.ps?.length ?? 0} 表示</p>
+        <p className="mt-1 text-xs text-muted">{ps.length} / {(live && frame ? frame.procs.length : d?.ps?.length) ?? 0} 表示</p>
       </div>
     </div>
   );
