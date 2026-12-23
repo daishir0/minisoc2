@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { AssetTabs } from '@/components/AssetTabs';
 import { HostSubTabs } from '@/components/HostSubTabs';
 import { Card, ago } from '@/components/ui';
-import { Masked } from '@/components/Mask';
+import { Masked, MaskFree } from '@/components/Mask';
 import { AlertFocus } from '@/components/AlertFocus';
 import { ProcessDashboard } from '@/components/ProcessDashboard';
 import { PromptPicker, type PickRow } from '@/components/PromptPicker';
@@ -48,6 +48,10 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
      WHERE NOT h.disabled
      ORDER BY (SELECT count(*) FROM alerts a WHERE a.host_id=h.id AND a.kind='proc' AND a.status='open') DESC, h.name`);
   const fmtRss = (kb: number) => { const mb = Math.round(kb / 1024); return mb >= 1024 ? (mb / 1024).toFixed(1) + 'GB' : mb + 'MB'; };
+  const fmtDur = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); if (s < 90) return `${s}秒`; const m = Math.round(s / 60); if (m < 90) return `${m}分`; const h = Math.round(m / 60); return h < 48 ? `${h}時間` : `${Math.round(h / 24)}日`; };
+  // Process lifecycle history for the selected host (started/ended records derived from the snapshots).
+  const lifecycle = hostOk ? await q<{ pid: number; usr: string; cmd: string; started_at: Date; ended_at: Date | null }>(
+    'SELECT pid, usr, cmd, started_at, ended_at FROM host_proc_event WHERE host_id=$1 ORDER BY GREATEST(started_at, COALESCE(ended_at, started_at)) DESC LIMIT 80', [hostOk]) : [];
 
   return (
     <>
@@ -90,6 +94,32 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
               </div>
             </>)}
       </Card>
+
+      {hostOk && lifecycle.length > 0 && (
+        <Card title="プロセス・ライフサイクル（起動/終了の記録）">
+          <p className="mb-3 text-xs text-muted">連続サンプリングから導出した、このホストでのプロセスの起動・終了の記録です（起動時刻は etime から逆算するため、監視開始前から動いているものも正確）。いつ何が起動/終了したかを後から追えます。</p>
+          <div className="overflow-x-auto">
+            <table className="tbl text-xs">
+              <thead><tr className="text-left"><th>状態</th><th>プロセス（pid）</th><th>ユーザー</th><th>起動</th><th>終了 / 経過</th></tr></thead>
+              <tbody>
+                {lifecycle.map((e, i) => {
+                  const running = !e.ended_at;
+                  const dur = fmtDur((running ? Date.now() : new Date(e.ended_at!).getTime()) - new Date(e.started_at).getTime());
+                  return (
+                    <tr key={i} className={running ? '' : 'text-muted'}>
+                      <td className="whitespace-nowrap">{running ? <span className="font-semibold text-green-600">稼働中</span> : '終了'}</td>
+                      <td className="max-w-[360px] truncate font-mono" title={e.cmd}><MaskFree>{e.cmd}</MaskFree> <span className="text-muted">{e.pid}</span></td>
+                      <td className="whitespace-nowrap">{e.usr}</td>
+                      <td className="whitespace-nowrap">{new Date(e.started_at).toLocaleString('ja-JP')}</td>
+                      <td className="whitespace-nowrap">{running ? `稼働 ${dur}` : `${new Date(e.ended_at!).toLocaleString('ja-JP')}（${dur}）`}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       {accepted.length > 0 && (
         <Card title={`承知済み（今後は通知しない）・${accepted.length}件`}>

@@ -14,6 +14,7 @@ import { syncSigma } from '../src/lib/sigma';
 import { syncRuntimeReleases, syncPhpReleases, syncNodeReleases } from '../src/lib/runtime';
 import { pollPull } from '../src/lib/pullssh';
 import { reconcilePullStreams } from './pullstream';
+import { procLifecycle, pruneProcEvents } from '../src/lib/proclifecycle';
 import { fetchExternal, lookupCve } from '../src/lib/cvelookup';
 import { dropOldPartitions, ensurePartition, pruneLogSeen } from '../src/lib/logs';
 import { matchHost } from '../src/lib/match';
@@ -427,6 +428,7 @@ async function digest() {
 }
 
 async function housekeeping() {
+  await pruneProcEvents();
   await q("DELETE FROM change_events WHERE ts < now() - interval '180 days'");
   await q("DELETE FROM reports WHERE received_at < now() - interval '180 days'");
   await q("DELETE FROM log_batches WHERE received_at < now() - interval '180 days'");
@@ -780,6 +782,7 @@ async function tick(n: number) {
     ['logSpikes', logSpikes, 30],
     ['webDaily', webDaily, 30],
     ['procScan', async () => { const n = await scanProcesses(); if (n) log(`procScan: ${n} alerts`); }, 5],
+    ['procLifecycle', async () => { const n = await procLifecycle(); if (n) log(`procLifecycle: ${n} hosts updated`); }, 2],
     ['cryptoScan', async () => { const n = await scanCrypto(); if (n) log(`cryptoScan: ${n} alerts`); }, 60],
     ['iocRefresh', async () => { const n = await refreshIocFeeds(); if (n) log(`iocRefresh: ${n} indicators`); }, 180],
     ['outboundScan', async () => { const n = await scanOutbound(); if (n) log(`outboundScan: ${n} alerts`); }, 15],
