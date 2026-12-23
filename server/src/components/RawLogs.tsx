@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Masked, MaskFree } from '@/components/Mask';
 import { CopyBlock } from '@/components/CopyBlock';
-import { CAT_LABEL } from '@/lib/logcat';
+import { CAT_LABEL, matchCat } from '@/lib/logcat';
 import { applyLogFilter, readLogFilter, LOG_EVENT, type LogFilter, type LogField } from '@/lib/logfilter';
 import { logViewPrompt } from '@/lib/logprompt';
 import { textHasTrusted, trustedLabel, type TrustedIp } from '@/lib/ipallow';
@@ -73,20 +73,31 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
       .finally(() => { if (id === reqId.current) setLoading(false); });
   }, [filter]);
 
+  // Keep the current filter in a ref so the live stream applies the SAME predicate as the backlog without
+  // reopening the SSE (and churning the agent's live lease) on every filter tweak.
+  const filterRef = useRef<LogFilter>(filter);
+  filterRef.current = filter;
+
   // Live tail: while on (and a specific host is selected), subscribe to the host's live log stream and
-  // prepend new lines on top (newest-first, same as the backlog). Honours the text/source filter and the
-  // 300-line cap. The browser EventSource reconnects on its own; closing it releases the server-side viewer
-  // lease (which stops the agent streaming). Turning live off, or leaving the page, closes it.
+  // prepend new lines on top (newest-first, same as the backlog), applying the current category / site /
+  // status / text / source filter client-side so the view matches what the dropdowns select. Capped at 300.
+  // The browser EventSource reconnects on its own; closing it releases the server-side viewer lease.
   useEffect(() => {
     if (!live || !filter.host) return;
     const hostName = hosts[filter.host] ?? filter.host;
-    const q = (filter.q ?? '').toLowerCase();
-    const src = filter.source ?? '';
     const es = new EventSource(`/api/live/logs?host=${filter.host}`);
     es.onmessage = (ev) => {
       let payload: { entries?: { s: string; m: string; t?: string }[] };
       try { payload = JSON.parse(ev.data); } catch { return; }
-      const incoming = (payload.entries ?? []).filter((e) => (!q || e.m.toLowerCase().includes(q)) && (!src || e.s === src));
+      const f = filterRef.current;
+      const q = (f.q ?? '').toLowerCase();
+      const statusRe = f.status && /^[1-5](xx|\d\d)$/.test(f.status) ? new RegExp(`" ${f.status.endsWith('xx') ? f.status[0] + '\\d\\d' : f.status} `) : null;
+      const incoming = (payload.entries ?? []).filter((e) =>
+        matchCat(f.cat, e.s)
+        && (!f.source || e.s === f.source)
+        && (!f.vhost || e.s.toLowerCase().includes(f.vhost.toLowerCase()))
+        && (!statusRe || statusRe.test(e.m))
+        && (!q || e.m.toLowerCase().includes(q)));
       if (!incoming.length) return;
       const now = new Date().toISOString();
       const mapped: Line[] = incoming.map((e) => ({ ts: e.t ?? null, received_at: now, source: e.s, message: e.m, host: hostName }));
@@ -94,7 +105,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
     };
     es.onerror = () => { /* EventSource retries automatically */ };
     return () => es.close();
-  }, [live, filter.host, filter.q, filter.source, hosts]);
+  }, [live, filter.host, hosts]);
 
   // Live tail needs a specific host; dropping to 全ホスト turns it off.
   useEffect(() => { if (!filter.host && live) setLive(false); }, [filter.host, live]);
@@ -127,7 +138,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
           </button>
         ) : <span className="ml-auto">ホストを選ぶとライブ追尾できます</span>}
       </div>
-      {live && <div className="mb-2 text-xs text-green-600">新しいログがこの上にリアルタイムで流れてきます{filter.q ? `（「${filter.q}」に一致する行のみ）` : ''}。</div>}
+      {live && <div className="mb-2 text-xs text-green-600">新しいログがこの上にリアルタイムで流れてきます（上のフィルタ条件に一致する行のみ）。</div>}
       <form className="mb-3 grid grid-cols-2 gap-2 text-sm sm:flex sm:flex-wrap" onSubmit={(e) => e.preventDefault()}>
         <select value={filter.cat ?? ''} onChange={(e) => set({ cat: e.target.value })} className="input sm:w-auto">
           <option value="">カテゴリ：すべて</option>{Object.keys(CAT_LABEL).map((k) => <option key={k} value={k}>{CAT_LABEL[k]}</option>)}

@@ -167,7 +167,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
       {tab === 'rules' && (
         <Card title="検知ルール（ログ）">
-          <p className="mb-3 text-sm text-muted">ログ1行ごとに評価する高シグナルの検知ルールです。各ルールの<b>有効/無効・重大度・しきい値・通知先</b>を調整でき、<b>保存すると即時反映</b>されます（再起動不要）。判定ロジック（正規表現）は安全性確保のためコード側に固定で、ここでは運用パラメータのみ変更します。</p>
+          <p className="mb-3 text-sm text-muted">ログ1行ごとに評価する高シグナルの検知ルールです。各ルールの<b>有効/無効・重大度・しきい値・通知先</b>を調整でき、<b>保存すると即時反映</b>されます（再起動不要）。判定ロジック（正規表現）は安全性確保のためコード側に固定で、ここでは運用パラメータのみ変更します。各ルールの<b>直近7日の発生件数</b>を表示しているので、頻度を見て「画面のみ／即時メール」を選べます（ヘッダーの🔔通知履歴でも時系列に確認できます）。</p>
           <ActionForm action={saveRules} className="space-y-2">
             {(['web', 'log'] as const).map((catKey) => {
               const group = rules.filter((r) => r.category === catKey);
@@ -181,7 +181,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                         <input type="checkbox" name={`enabled_${r.id}`} defaultChecked={r.enabled} className="mt-1" />
                         <span className="min-w-0">
                           <span className="block text-sm font-medium">{r.title}{r.overridden && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">変更済み</span>}</span>
-                          <span className="block text-[11px] text-muted">ID: {r.id}・{r.mode === 'firstseen' ? '初見で通知' : r.mode === 'threshold' ? '件数しきい値' : '都度（1時間に1回に抑制）'}</span>
+                          <span className="block text-[11px] text-muted">ID: {r.id}・{r.mode === 'firstseen' ? '初見で通知' : r.mode === 'threshold' ? '件数しきい値' : '都度（1時間に1回に抑制）'}・<span className={r.hits7 > 0 ? 'text-fg' : ''}>直近7日 {r.hits7}件{r.lastDay ? `（最終 ${r.lastDay}）` : ''}</span></span>
                         </span>
                       </label>
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">

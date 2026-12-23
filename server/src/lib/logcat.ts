@@ -9,3 +9,20 @@ export const CAT = {
 } as const;
 export type Cat = keyof typeof CAT;
 export const CAT_LABEL: Record<string, string> = { web: 'Web', auth: '認証', audit: '監査', sys: 'システム' };
+
+// Client-safe mirror of the CAT regexes above, used to filter LIVE-tailed entries in the browser (the
+// backlog is filtered server-side with CAT). Kept in lockstep with CAT — same patterns, same precedence.
+const CAT_RE: { web: RegExp; auth: RegExp; audit: RegExp } = {
+  web: /access[_.]log/i,
+  auth: /auth\.log|secure|sshd|sudo|fail2ban/i,
+  audit: /audit/i,
+};
+export function catOf(source: string): Cat {
+  if (CAT_RE.web.test(source)) return 'web';
+  if (CAT_RE.auth.test(source)) return 'auth';
+  if (CAT_RE.audit.test(source)) return 'audit';
+  return 'sys';
+}
+export function matchCat(cat: string | undefined, source: string): boolean {
+  return !cat || !(cat in CAT) || catOf(source) === cat;
+}

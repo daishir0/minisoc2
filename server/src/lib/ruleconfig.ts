@@ -75,6 +75,8 @@ export interface RuleUi {
   windowMin: number | null;
   notify: RuleNotify;
   overridden: boolean; // an operator has changed it from the code default
+  hits7: number;       // how many times it fired in the last 7 days (across hosts) — informs the mail toggle
+  lastDay: string | null;
   def: { severity: RuleSev; thresholdCount: number | null; windowMin: number | null; notify: RuleNotify };
 }
 
@@ -99,10 +101,20 @@ export async function getRulesForUi(): Promise<RuleUi[]> {
     const r = await q<Row>('SELECT id, enabled, severity, threshold_count, window_min, notify FROM rule_config WHERE is_builtin');
     for (const x of r) rows.set(x.id, { enabled: x.enabled, severity: (x.severity as RuleSev | null) ?? null, thresholdCount: x.threshold_count, windowMin: x.window_min, notify: (x.notify as RuleNotify | null) ?? null });
   } catch { rows = new Map(); }
+  // Recent firing frequency per rule (last 7 days), so the UI can show how noisy each rule is.
+  const freq = new Map<string, { hits: number; lastDay: string | null }>();
+  try {
+    const f = await q<{ rule_id: string; hits: string; last_day: string | null }>(
+      "SELECT rule_id, sum(hits)::text AS hits, max(day)::text AS last_day FROM log_rule_daily WHERE day > current_date - 7 GROUP BY rule_id");
+    for (const x of f) freq.set(x.rule_id, { hits: Number(x.hits) || 0, lastDay: x.last_day });
+  } catch { /* no frequency data */ }
   return RULES.map((r) => {
     const d = builtinDefaults(r.id)!;
     const o = rows.get(r.id);
+    const fr = freq.get(r.id);
     return {
+      hits7: fr?.hits ?? 0,
+      lastDay: fr?.lastDay ?? null,
       id: r.id,
       title: r.title,
       category: d.category,
