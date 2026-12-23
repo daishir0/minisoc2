@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Masked, MaskFree } from '@/components/Mask';
+import { LiveBadge } from '@/components/LiveBadge';
 
 // Per-host process dashboard: suspicious alerts, memory (stacked RSS by top process) and CPU time series,
 // a searchable ps inventory, and per-PID CPU/RSS trends — all from /api/processes (host_proc snapshots).
@@ -159,6 +160,8 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
   const [frame, setFrame] = useState<LiveFrame | null>(null);
   const [cpuHist, setCpuHist] = useState<{ t: string; v: number }[]>([]);
   const [conns, setConns] = useState<Record<number, { raddr: string; rport: number }[]>>({});
+  const [liveConn, setLiveConn] = useState(false);
+  const [liveAt, setLiveAt] = useState<number | null>(null);
 
   // Follow the URL-driven host when controlled by the shared switcher.
   useEffect(() => { if (controlled) setHost(fixedHost || hosts[0]?.id || ''); }, [controlled, fixedHost, hosts]);
@@ -168,9 +171,11 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
   // pid. Closing the stream releases the server viewer lease (the agent stops sampling).
   useEffect(() => {
     if (!live || !host) return;
-    setFrame(null); setCpuHist([]);
+    setFrame(null); setCpuHist([]); setLiveConn(false); setLiveAt(null);
     const es = new EventSource(`/api/live/procs?host=${host}`);
+    es.onopen = () => setLiveConn(true);
     es.onmessage = (ev) => {
+      setLiveConn(true); setLiveAt(Date.now());
       let f: LiveFrame; try { f = JSON.parse(ev.data); } catch { return; }
       if (!f || !Array.isArray(f.procs)) return;
       setFrame(f);
@@ -178,7 +183,7 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
       const t = new Date(f.scannedAt || Date.now()).toLocaleTimeString('ja-JP');
       setCpuHist((prev) => [...prev, { t, v: Math.round(cpuTot * 10) / 10 }].slice(-40));
     };
-    es.onerror = () => { /* EventSource retries */ };
+    es.onerror = () => setLiveConn(false); // EventSource retries
     return () => es.close();
   }, [live, host]);
   // Outbound connections for pid correlation — loaded for every host (so the normal ps table shows the 接続
@@ -244,7 +249,7 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
 
       {live && (
         <div className="space-y-3 rounded-lg border border-red-300 bg-red-50/40 p-3 dark:border-red-900 dark:bg-red-950/20">
-          <div className="flex items-center gap-2 text-sm font-semibold"><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-red-600" />ライブ監視{frame?.scannedAt && <span className="ml-auto text-[11px] font-normal text-muted">更新 {new Date(frame.scannedAt).toLocaleTimeString('ja-JP')}（数秒ごと）</span>}</div>
+          <div className="flex items-center gap-2 text-sm font-semibold">ライブ監視<span className="ml-auto font-normal"><LiveBadge connected={liveConn} lastAt={liveAt} staleSec={10} /></span></div>
           {!frame ? <p className="py-4 text-center text-xs text-muted">ライブ接続中… 最初のスナップショットを待っています（エージェント型のみ）。</p> : (() => {
             const sys = frame.sys;
             const cpuTot = frame.procs.reduce((a, p) => a + (p.cpu || 0), 0);
@@ -289,6 +294,26 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
               <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${SEVC[a.severity] ?? ''}`}>{a.severity}</span>
               <span className="min-w-0 break-all">{a.title}</span>
             </div>))}</div>)}
+
+      <div className="rounded-lg border border-line p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <span className="text-sm font-semibold">ps インベントリ（{live ? 'ライブ・数秒ごと更新' : '最新'}）{live && <span className="ml-1 inline-block h-2 w-2 animate-pulse rounded-full bg-red-600 align-middle" />}</span>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="プロセス名 / ユーザー" className="input ml-auto w-48 text-xs" />
+        </div>
+        <div className="max-h-96 overflow-auto rounded border border-line">
+          <table className="tbl font-mono text-xs"><thead><tr><Th k="usr" label="USER" /><Th k="pid" label="PID" /><Th k="cpu" label="%CPU" /><Th k="rssMb" label="RSS" /><Th k="stat" label="STAT" /><Th k="conn" label="接続" /><Th k="cmd" label="COMMAND" /></tr></thead>
+            <tbody>{ps.map((p) => {
+              const pc = conns[p.pid] ?? [];
+              return (
+              <tr key={p.pid}>
+                <td>{p.usr}</td><td>{p.pid}</td><td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{p.cpu}</td><td>{p.rssMb}M</td><td>{p.stat}</td>
+                <td className="whitespace-nowrap">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</td>
+                <td className="max-w-[320px] truncate" title={p.cmd}>{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
+              </tr>);
+            })}</tbody></table>
+        </div>
+        <p className="mt-1 text-xs text-muted">{ps.length} / {(live && frame ? frame.procs.length : d?.ps?.length) ?? 0} 表示</p>
+      </div>
 
       {d?.scans?.length ? (
         <>
@@ -342,25 +367,6 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
         </>
       ) : null}
 
-      <div className="rounded-lg border border-line p-3">
-        <div className="mb-2 flex items-center gap-2">
-          <span className="text-sm font-semibold">ps インベントリ（{live ? 'ライブ・数秒ごと更新' : '最新'}）{live && <span className="ml-1 inline-block h-2 w-2 animate-pulse rounded-full bg-red-600 align-middle" />}</span>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="プロセス名 / ユーザー" className="input ml-auto w-48 text-xs" />
-        </div>
-        <div className="max-h-96 overflow-auto rounded border border-line">
-          <table className="tbl font-mono text-xs"><thead><tr><Th k="usr" label="USER" /><Th k="pid" label="PID" /><Th k="cpu" label="%CPU" /><Th k="rssMb" label="RSS" /><Th k="stat" label="STAT" /><Th k="conn" label="接続" /><Th k="cmd" label="COMMAND" /></tr></thead>
-            <tbody>{ps.map((p) => {
-              const pc = conns[p.pid] ?? [];
-              return (
-              <tr key={p.pid}>
-                <td>{p.usr}</td><td>{p.pid}</td><td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{p.cpu}</td><td>{p.rssMb}M</td><td>{p.stat}</td>
-                <td className="whitespace-nowrap">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</td>
-                <td className="max-w-[320px] truncate" title={p.cmd}>{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
-              </tr>);
-            })}</tbody></table>
-        </div>
-        <p className="mt-1 text-xs text-muted">{ps.length} / {(live && frame ? frame.procs.length : d?.ps?.length) ?? 0} 表示</p>
-      </div>
     </div>
   );
 }

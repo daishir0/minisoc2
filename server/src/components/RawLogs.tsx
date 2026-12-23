@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Masked, MaskFree } from '@/components/Mask';
 import { CopyBlock } from '@/components/CopyBlock';
 import { CAT_LABEL, matchCat } from '@/lib/logcat';
+import { LiveBadge } from '@/components/LiveBadge';
 import { applyLogFilter, readLogFilter, LOG_EVENT, type LogFilter, type LogField } from '@/lib/logfilter';
 import { logViewPrompt } from '@/lib/logprompt';
 import { textHasTrusted, trustedLabel, type TrustedIp } from '@/lib/ipallow';
@@ -39,6 +40,8 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
   const [showTrusted, setShowTrusted] = useState(false); // default: hide trusted-IP lines
   const [hl, setHl] = useState(''); // selected text → highlight across raw logs
   const [live, setLive] = useState(false); // live-tail (SSE) for the selected host
+  const [liveConn, setLiveConn] = useState(false);
+  const [liveAt, setLiveAt] = useState<number | null>(null);
   const ctx: Ctx = { hosts, ruleTitles };
   const reqId = useRef(0);
 
@@ -85,8 +88,11 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
   useEffect(() => {
     if (!live || !filter.host) return;
     const hostName = hosts[filter.host] ?? filter.host;
+    setLiveConn(false); setLiveAt(null);
     const es = new EventSource(`/api/live/logs?host=${filter.host}`);
+    es.onopen = () => setLiveConn(true);
     es.onmessage = (ev) => {
+      setLiveConn(true); setLiveAt(Date.now());
       let payload: { entries?: { s: string; m: string; t?: string }[] };
       try { payload = JSON.parse(ev.data); } catch { return; }
       const f = filterRef.current;
@@ -103,7 +109,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
       const mapped: Line[] = incoming.map((e) => ({ ts: e.t ?? null, received_at: now, source: e.s, message: e.m, host: hostName }));
       setLines((prev) => [...mapped.reverse(), ...(prev ?? [])].slice(0, 300));
     };
-    es.onerror = () => { /* EventSource retries automatically */ };
+    es.onerror = () => setLiveConn(false); // EventSource retries automatically
     return () => es.close();
   }, [live, filter.host, hosts]);
 
@@ -133,9 +139,12 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
         <span>対象ホスト：<span className="font-medium text-fg">{filter.host ? <Masked kind="host">{hostName || filter.host}</Masked> : '全ホスト'}</span>（上の「ホスト」タブで切替）</span>
         {filter.host ? (
-          <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
-            {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ追尾中（停止）</> : '▶ ライブ追尾'}
-          </button>
+          <span className="ml-auto flex items-center gap-2">
+            {live && <LiveBadge connected={liveConn} lastAt={liveAt} />}
+            <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
+              {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ追尾中（停止）</> : '▶ ライブ追尾'}
+            </button>
+          </span>
         ) : <span className="ml-auto">ホストを選ぶとライブ追尾できます</span>}
       </div>
       {live && <div className="mb-2 text-xs text-green-600">新しいログがこの上にリアルタイムで流れてきます（上のフィルタ条件に一致する行のみ）。</div>}
