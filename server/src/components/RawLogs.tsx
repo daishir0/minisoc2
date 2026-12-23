@@ -9,7 +9,7 @@ import { applyLogFilter, readLogFilter, LOG_EVENT, type LogFilter, type LogField
 import { logViewPrompt } from '@/lib/logprompt';
 import { textHasTrusted, trustedLabel, type TrustedIp } from '@/lib/ipallow';
 
-interface Line { ts: string | null; received_at: string; source: string; message: string; host: string }
+interface Line { ts: string | null; received_at: string; source: string; message: string; host: string; _k?: number; _new?: boolean }
 
 // Highlight every occurrence of `term` (yellow) within a text node, for click-to-trace.
 function marked(text: string, term: string) {
@@ -44,6 +44,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
   const [liveAt, setLiveAt] = useState<number | null>(null);
   const ctx: Ctx = { hosts, ruleTitles };
   const reqId = useRef(0);
+  const kc = useRef(0); // monotonic keys for live-appended lines (stable React keys → flash plays once)
 
   useEffect(() => {
     setFilter(readLogFilter());
@@ -106,7 +107,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
         && (!q || e.m.toLowerCase().includes(q)));
       if (!incoming.length) return;
       const now = new Date().toISOString();
-      const mapped: Line[] = incoming.map((e) => ({ ts: e.t ?? null, received_at: now, source: e.s, message: e.m, host: hostName }));
+      const mapped: Line[] = incoming.map((e) => ({ ts: e.t ?? null, received_at: now, source: e.s, message: e.m, host: hostName, _k: ++kc.current, _new: true }));
       setLines((prev) => [...mapped.reverse(), ...(prev ?? [])].slice(0, 300));
     };
     es.onerror = () => setLiveConn(false); // EventSource retries automatically
@@ -124,6 +125,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
 
   return (
     <div>
+      <style>{`@keyframes rawlogflash{0%{background-color:rgba(250,204,21,.55)}60%{background-color:rgba(250,204,21,.4)}100%{background-color:rgba(250,204,21,0)}}.rawlog-flash{animation:rawlogflash 1.8s ease-out}`}</style>
       {conds.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted">条件：</span>
@@ -218,7 +220,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
                 {shown.map((l, i) => {
                   const trust = trustedIps.length ? trustedLabel(l.message, trustedIps) : null;
                   return (
-                    <div key={i} className={`grid grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b border-line py-1 ${trust ? 'bg-sky-50 dark:bg-sky-950/40' : ''}`}>
+                    <div key={l._k != null ? `l${l._k}` : `h${i}`} className={`grid grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b border-line py-1 ${trust ? 'bg-sky-50 dark:bg-sky-950/40' : ''} ${l._new ? 'rawlog-flash' : ''}`}>
                       <span className="whitespace-nowrap text-muted">{l.ts ? new Date(l.ts).toLocaleString('ja-JP') : new Date(l.received_at).toLocaleString('ja-JP')}</span>
                       <span className="truncate text-muted"><Masked kind="host">{l.host}</Masked></span>
                       <button type="button" onClick={() => set({ source: l.source, cat: '', vhost: '', rule: '' })} className="truncate text-left text-accent" title={l.source}>{l.source}</button>
