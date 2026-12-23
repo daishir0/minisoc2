@@ -2,7 +2,7 @@
 // One SSH call runs a read-only shell script; its delimited output is parsed into the same Report
 // shape push agents send, then fed through the normal ingest/match pipeline. Nothing is ever
 // written on the remote host and sudo is never used. Credentials are decrypted only in-process.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -455,9 +455,35 @@ export async function pullProcsLive(hostId: string): Promise<LiveProcFrame | nul
 // host_proc / host_sys so the normal procscan detection evaluates fresh data. This is what keeps pull-host
 // threat detection continuous (reverse-shell / webshell / miner / parent-child …) rather than only hourly.
 // Lighter than pollPull (ps only), so it can run every few minutes.
-export async function persistPullProcs(hostId: string): Promise<number> {
-  const f = await pullProcsLive(hostId);
-  if (!f || !f.procs.length) return 0;
+// Open a long-lived SSH session (ONE login) running the given remote command, for streaming collection.
+// Reuses the same auth setup as runRemote; the caller owns the child's lifecycle and must call cleanup()
+// when the session ends (removes the ephemeral key/known_hosts temp dir).
+export function spawnSshSession(t: PullTarget, remote: string[]): { child: ChildProcess; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'minisoc2-pull-'));
+  const known = join(dir, 'known_hosts');
+  const opts = ['-o', 'StrictHostKeyChecking=accept-new', '-o', `UserKnownHostsFile=${known}`,
+    '-o', 'ConnectTimeout=20', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-p', String(t.ssh_port)];
+  let cmd = 'ssh';
+  let args: string[];
+  const env = { ...process.env };
+  if (t.auth === 'key') {
+    const key = join(dir, 'id');
+    writeFileSync(key, decrypt(t.secret_enc).replace(/\s+$/, '') + '\n', { mode: 0o600 });
+    const pass = t.passphrase_enc ? decrypt(t.passphrase_enc) : '';
+    if (pass) spawnSync('ssh-keygen', ['-p', '-P', pass, '-N', '', '-f', key], { encoding: 'utf8' });
+    args = [...opts, '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-i', key, `${t.ssh_user}@${t.ssh_host}`, ...remote];
+  } else {
+    cmd = 'sshpass';
+    env.SSHPASS = decrypt(t.secret_enc);
+    args = ['-e', 'ssh', ...opts, '-o', 'PubkeyAuthentication=no', '-o', 'PreferredAuthentications=password,keyboard-interactive', `${t.ssh_user}@${t.ssh_host}`, ...remote];
+  }
+  const child = spawn(cmd, args, { env });
+  return { child, cleanup: () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* */ } } };
+}
+
+// Persist one process frame to host_proc / host_sys (so procscan evaluates fresh pull data).
+export async function persistProcFrame(hostId: string, f: LiveProcFrame): Promise<number> {
+  if (!f.procs.length) return 0;
   const at = new Date();
   const ps = f.procs.slice(0, 5000);
   await q(

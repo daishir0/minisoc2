@@ -285,16 +285,16 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
         )}
         <span className="text-xs text-muted">{loading ? '読み込み中…' : d?.scans?.length ? `直近 ${d.scans.length} スキャン` : (host ? 'このホストのプロセス情報はまだありません' : '')}</span>
         {host && (
-          <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} title={isPull ? 'プル型はSSHでpsを約8秒ごとに取得します' : ''} className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
-            {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ監視中（停止）</> : (isPull ? '▶ ライブ監視（SSH準ライブ）' : '▶ ライブ監視')}
+          <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} title={isPull ? 'プル型は常時SSH接続でpsを60秒ごとに取得します（検知は視聴に関係なく常時稼働）' : ''} className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
+            {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ監視中（停止）</> : (isPull ? '▶ ライブ監視（SSH常時・60秒）' : '▶ ライブ監視')}
           </button>
         )}
       </div>
 
       {live && (
         <div className="space-y-3 rounded-lg border border-red-300 bg-red-50/40 p-3 dark:border-red-900 dark:bg-red-950/20">
-          <div className="flex items-center gap-2 text-sm font-semibold">ライブ監視{isPull && <span className="text-[11px] font-normal text-muted">（プル型：SSHで約8秒ごと）</span>}<span className="ml-auto font-normal"><LiveBadge connected={liveConn} lastAt={liveAt} staleSec={isPull ? 20 : 10} label={isPull ? 'SSH準ライブ' : 'ライブ'} /></span></div>
-          {!frame ? <p className="py-4 text-center text-xs text-muted">ライブ接続中… 最初のスナップショットを待っています{isPull ? '（SSH取得のため数秒かかります）' : ''}。</p> : (() => {
+          <div className="flex items-center gap-2 text-sm font-semibold">ライブ監視{isPull && <span className="text-[11px] font-normal text-muted">（プル型：SSH常時・60秒ごと）</span>}<span className="ml-auto font-normal"><LiveBadge connected={liveConn} lastAt={liveAt} staleSec={isPull ? 90 : 10} label={isPull ? 'SSH常時' : 'ライブ'} /></span></div>
+          {!frame ? <p className="py-4 text-center text-xs text-muted">ライブ接続中… 最初のスナップショットを待っています{isPull ? '（最大60秒）' : ''}。</p> : (() => {
             const sys = frame.sys;
             const cpuTot = frame.procs.reduce((a, p) => a + (p.cpu || 0), 0);
             const memPct = sys && sys.memTotalKb ? Math.round((sys.memUsedKb / sys.memTotalKb) * 100) : null;
