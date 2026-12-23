@@ -16,7 +16,17 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
   const sp = await searchParams;
   const policy = await getPolicy();
   const paused = await rawIngestPaused();
-  const hosts = await q<{ id: string; name: string }>('SELECT id, name FROM hosts ORDER BY name');
+  const hostRows = await q<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM hosts ORDER BY name');
+  const hosts = hostRows.map((h) => ({ id: h.id, name: h.name }));
+  const pullHosts = hostRows.filter((h) => h.kind === 'pull').map((h) => h.id);
+  // Log lag per pull host = now − newest timestamped (web) log line, so the UI can show さくら-type delay
+  // and explain why pull hosts are not live-tailed.
+  const pullLag: Record<string, number | null> = {};
+  if (pullHosts.length) {
+    const lagRows = await q<{ host_id: string; lag: number | null }>(
+      "SELECT host_id, EXTRACT(EPOCH FROM (now() - max(ts)))::int AS lag FROM raw_logs WHERE ts IS NOT NULL AND received_at > now() - interval '7 days' AND host_id = ANY($1) GROUP BY host_id", [pullHosts]);
+    for (const r of lagRows) pullLag[r.host_id] = r.lag;
+  }
   const hostOk = sp.host && /^[0-9a-f-]{36}$/.test(sp.host) ? sp.host : undefined;
 
   const threats = await q<{ id: string; host: string | null; host_id: string | null; title: string; detail: string | null; address: string; created_at: Date; dedupe_key: string }>(
@@ -69,7 +79,7 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
       {/* raw logs (client, in-place) */}
       <div id="raw" className="scroll-mt-20">
         <Card title={`生ログ（条件連動・最大300行／保存 ${policy.logRetentionDays}日）`}>
-          <RawLogs hosts={hostMap} ruleTitles={ruleTitleMap} vhosts={vhostList} retentionDays={policy.logRetentionDays} initialHost={hostOk} trustedIps={policy.trustedIps ?? []} />
+          <RawLogs hosts={hostMap} ruleTitles={ruleTitleMap} vhosts={vhostList} retentionDays={policy.logRetentionDays} initialHost={hostOk} trustedIps={policy.trustedIps ?? []} pullHosts={pullHosts} pullLag={pullLag} />
         </Card>
       </div>
     </>

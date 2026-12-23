@@ -31,7 +31,7 @@ const CHIP_LABEL: Record<string, (v: string, ctx: Ctx) => string> = {
 };
 interface Ctx { hosts: Record<string, string>; ruleTitles: Record<string, string> }
 
-export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost, trustedIps = [] }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; vhosts: string[]; retentionDays: number; initialHost?: string; trustedIps?: TrustedIp[] }) {
+export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost, trustedIps = [], pullHosts = [], pullLag = {} }: { hosts: Record<string, string>; ruleTitles: Record<string, string>; vhosts: string[]; retentionDays: number; initialHost?: string; trustedIps?: TrustedIp[]; pullHosts?: string[]; pullLag?: Record<string, number | null> }) {
   const [filter, setFilter] = useState<LogFilter>({});
   const [lines, setLines] = useState<Line[] | null>(null);
   const [meta, setMeta] = useState<{ fellBack: boolean; latest: string | null }>({ fellBack: false, latest: null });
@@ -81,13 +81,16 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
   // reopening the SSE (and churning the agent's live lease) on every filter tweak.
   const filterRef = useRef<LogFilter>(filter);
   filterRef.current = filter;
+  // Pull hosts are collected by scheduled SSH (no resident agent), so they cannot live-tail; never open the
+  // stream for them (no pointless SSH) and show their log lag instead.
+  const isPull = !!filter.host && pullHosts.includes(filter.host);
 
   // Live tail: while on (and a specific host is selected), subscribe to the host's live log stream and
   // prepend new lines on top (newest-first, same as the backlog), applying the current category / site /
   // status / text / source filter client-side so the view matches what the dropdowns select. Capped at 300.
   // The browser EventSource reconnects on its own; closing it releases the server-side viewer lease.
   useEffect(() => {
-    if (!live || !filter.host) return;
+    if (!live || !filter.host || isPull) return;
     const hostName = hosts[filter.host] ?? filter.host;
     setLiveConn(false); setLiveAt(null);
     const es = new EventSource(`/api/live/logs?host=${filter.host}`);
@@ -114,8 +117,8 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
     return () => es.close();
   }, [live, filter.host, hosts]);
 
-  // Live tail needs a specific host; dropping to 全ホスト turns it off.
-  useEffect(() => { if (!filter.host && live) setLive(false); }, [filter.host, live]);
+  // Live tail needs a specific, agent (push) host; dropping to 全ホスト or a pull host turns it off.
+  useEffect(() => { if ((!filter.host || isPull) && live) setLive(false); }, [filter.host, isPull, live]);
 
   // 'host' is driven by the top host switcher (shown as a static label), so it is not a removable chip here.
   const conds = (Object.keys(filter) as LogField[]).filter((k) => k !== 'hours' && k !== 'host' && filter[k]);
@@ -140,14 +143,20 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
 
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
         <span>対象ホスト：<span className="font-medium text-fg">{filter.host ? <Masked kind="host">{hostName || filter.host}</Masked> : '全ホスト'}</span>（上の「ホスト」タブで切替）</span>
-        {filter.host ? (
-          <span className="ml-auto flex items-center gap-2">
-            {live && <LiveBadge connected={liveConn} lastAt={liveAt} />}
-            <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
-              {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ追尾中（停止）</> : '▶ ライブ追尾'}
-            </button>
-          </span>
-        ) : <span className="ml-auto">ホストを選ぶとライブ追尾できます</span>}
+        {!filter.host ? <span className="ml-auto">ホストを選ぶとライブ追尾できます</span>
+          : isPull ? (() => {
+              const lag = pullLag[filter.host!];
+              const lagText = lag == null ? '' : lag < 3600 ? `約${Math.round(lag / 60)}分` : lag < 86400 ? `約${Math.round(lag / 3600)}時間` : `約${Math.round(lag / 86400)}日`;
+              return <span className="ml-auto text-muted" title="プル型ホストは常駐エージェントを持たず、SSHで定期取得します">🔌 プル型（SSH定期取得）：ライブ追尾は非対応{lagText ? `｜ログ遅延 ${lagText}` : ''}</span>;
+            })()
+          : (
+            <span className="ml-auto flex items-center gap-2">
+              {live && <LiveBadge connected={liveConn} lastAt={liveAt} />}
+              <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
+                {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ追尾中（停止）</> : '▶ ライブ追尾'}
+              </button>
+            </span>
+          )}
       </div>
       {live && <div className="mb-2 text-xs text-green-600">新しいログがこの上にリアルタイムで流れてきます（上のフィルタ条件に一致する行のみ）。</div>}
       <form className="mb-3 grid grid-cols-2 gap-2 text-sm sm:flex sm:flex-wrap" onSubmit={(e) => e.preventDefault()}>
