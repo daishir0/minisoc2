@@ -236,6 +236,22 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
   );
   const pid = d?.pids?.[sel];
 
+  // Summary chips: live values from the current snapshot while monitoring, else the stored summary.
+  const sum = live && frame
+    ? {
+        procs: frame.procs.length,
+        users: new Set(frame.procs.map((p) => p.user)).size,
+        maxCpu: Math.round(frame.procs.reduce((m, p) => Math.max(m, p.cpu), 0) * 10) / 10,
+        maxRssMb: Math.round(frame.procs.reduce((m, p) => Math.max(m, p.rss), 0) / 1024),
+        memTotalMb: frame.sys ? Math.round(frame.sys.memTotalKb / 1024) : null,
+        swapTotalMb: frame.sys ? Math.round(frame.sys.swapTotalKb / 1024) : null,
+        ncpu: frame.sys?.ncpu ?? null,
+      }
+    : d?.summary
+      ? { procs: d.summary.procs, users: d.summary.users, maxCpu: d.summary.maxCpu, maxRssMb: d.summary.maxRssMb, memTotalMb: d.sys?.memTotalMb ?? null, swapTotalMb: d.sys?.swapTotalMb ?? null, ncpu: d.sys?.ncpu ?? null }
+      : null;
+  const flashN = (v: number | string) => live ? <b><span key={String(v)} className="cellflash">{v}</span></b> : <b>{v}</b>;
+
   return (
     <div className="space-y-4">
       <style>{`@keyframes cellflash{0%{background-color:rgba(250,204,21,.7)}100%{background-color:transparent}}.cellflash{display:inline-block;border-radius:3px;padding:0 2px;animation:cellflash 1s ease-out}`}</style>
@@ -281,15 +297,16 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
         </div>
       )}
 
-      {d?.summary && (
-        <div className="flex flex-wrap gap-2 text-sm">
-          <span className="rounded border border-line bg-panel px-3 py-1">プロセス <b>{d.summary.procs}</b></span>
-          <span className="rounded border border-line bg-panel px-3 py-1">ユーザー <b>{d.summary.users}</b></span>
-          <span className="rounded border border-line bg-panel px-3 py-1">最大CPU <b>{d.summary.maxCpu}%</b></span>
-          <span className="rounded border border-line bg-panel px-3 py-1">最大RSS <b>{d.summary.maxRssMb}M</b></span>
-          {d?.sys && <span className="rounded border border-line bg-panel px-3 py-1">物理RAM <b>{fmtMB(d.sys.memTotalMb)}</b></span>}
-          {d?.sys && d.sys.swapTotalMb > 0 && <span className="rounded border border-line bg-panel px-3 py-1">スワップ <b>{fmtMB(d.sys.swapTotalMb)}</b></span>}
-          {d?.sys && <span className="rounded border border-line bg-panel px-3 py-1">CPUコア <b>{d.sys.ncpu}</b></span>}
+      {sum && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {live && <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600"><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-red-600" />ライブ</span>}
+          <span className="rounded border border-line bg-panel px-3 py-1">プロセス {flashN(sum.procs)}</span>
+          <span className="rounded border border-line bg-panel px-3 py-1">ユーザー {flashN(sum.users)}</span>
+          <span className="rounded border border-line bg-panel px-3 py-1">最大CPU {flashN(`${sum.maxCpu}%`)}</span>
+          <span className="rounded border border-line bg-panel px-3 py-1">最大RSS {flashN(`${sum.maxRssMb}M`)}</span>
+          {sum.memTotalMb != null && <span className="rounded border border-line bg-panel px-3 py-1">物理RAM <b>{fmtMB(sum.memTotalMb)}</b></span>}
+          {sum.swapTotalMb != null && sum.swapTotalMb > 0 && <span className="rounded border border-line bg-panel px-3 py-1">スワップ <b>{fmtMB(sum.swapTotalMb)}</b></span>}
+          {sum.ncpu != null && <span className="rounded border border-line bg-panel px-3 py-1">CPUコア <b>{sum.ncpu}</b></span>}
         </div>
       )}
 
