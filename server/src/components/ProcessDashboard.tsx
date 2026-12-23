@@ -21,6 +21,21 @@ interface Data {
 }
 interface LiveProc { pid: number; ppid: number; user: string; cpu: number; rss: number; cmd: string }
 interface LiveFrame { scannedAt: string; sys: { memUsedKb: number; memTotalKb: number; swapUsedKb: number; swapTotalKb: number; ncpu: number } | null; procs: LiveProc[] }
+// Client-side behavioural flags for the live ps view (mirror of procscan's snapshot heuristics; the worker
+// still raises the authoritative kind='proc' alerts). cmd-based + parent→child via the live frame's ppids.
+const RSHELL_C = /\/dev\/tcp\/|\bbash\s+-i\b|\bsh\s+-i\b|0>&1|\bnc\b[^|]*\s-e\b/i;
+const MINER_C = /xmrig|minerd|cpuminer|stratum\+tcp|--donate-level|cryptonight|nicehash/i;
+const RECON_C = /^\/(?:tmp|dev\/shm|var\/tmp)\//;
+const WEBSVC_C = /^(?:httpd|apache2?|nginx|php-fpm[0-9.]*|php[0-9.]*|node|java|mysqld|mariadbd|postgres|redis-server|caddy|lighttpd|gunicorn|uwsgi)$/i;
+const SHELLY_C = /^(?:bash|sh|dash|zsh|ksh|nc|ncat|netcat|socat|curl|wget|python[0-9.]*|perl|ruby|telnet)$/i;
+const cmdBase = (cmd: string) => (cmd.split(' ')[0] || '').replace(/.*\//, '');
+function liveFlag(cmd: string, ppid: number | undefined, byPid: Map<number, string>): string | null {
+  if (RSHELL_C.test(cmd)) return 'リバースシェルの疑い';
+  if (MINER_C.test(cmd)) return 'マイナーの疑い';
+  if (RECON_C.test(cmd.split(' ')[0] || '')) return '一時ディレクトリから実行';
+  if (ppid) { const parent = byPid.get(ppid); if (parent && WEBSVC_C.test(parent) && SHELLY_C.test(cmdBase(cmd))) return `不審な親子：${parent} → ${cmdBase(cmd)}`; }
+  return null;
+}
 const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
 type PsKey = 'usr' | 'pid' | 'cpu' | 'rssMb' | 'stat' | 'conn' | 'cmd';
 const fmtMB = (v: number) => (v >= 1024 ? (v / 1024).toFixed(1) + 'GB' : v + 'MB');
@@ -210,10 +225,12 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
 
   // One ps table for the whole screen: it shows the LIVE snapshot while live monitoring is on, otherwise the
   // latest stored scan. Both rows carry a per-pid outbound-connection count (host_netconn, correlated by pid).
-  interface PsRow { usr: string; pid: number; cpu: number; rssMb: number; stat: string; cmd: string; deleted?: boolean; conn: number }
+  interface PsRow { usr: string; pid: number; ppid?: number; cpu: number; rssMb: number; stat: string; cmd: string; deleted?: boolean; conn: number }
   const baseRows: PsRow[] = live && frame
-    ? frame.procs.map((p) => ({ usr: p.user, pid: p.pid, cpu: Math.round(p.cpu * 10) / 10, rssMb: Math.round(p.rss / 1024), stat: '', cmd: p.cmd, conn: conns[p.pid]?.length ?? 0 }))
+    ? frame.procs.map((p) => ({ usr: p.user, pid: p.pid, ppid: p.ppid, cpu: Math.round(p.cpu * 10) / 10, rssMb: Math.round(p.rss / 1024), stat: '', cmd: p.cmd, conn: conns[p.pid]?.length ?? 0 }))
     : (d?.ps ?? []).map((p) => ({ usr: p.usr, pid: p.pid, cpu: p.cpu, rssMb: p.rssMb, stat: p.stat, cmd: p.cmd, deleted: p.deleted, conn: conns[p.pid]?.length ?? 0 }));
+  // pid→command-basename map (live frame) for client-side parent→child flagging.
+  const byPid = new Map<number, string>(live && frame ? frame.procs.map((p) => [p.pid, cmdBase(p.cmd)]) : []);
   const filtered = baseRows.filter((p) => { const s = q.trim().toLowerCase(); return !s || p.cmd.toLowerCase().includes(s) || p.usr.toLowerCase().includes(s); });
   // Default the live view to %CPU desc so the processes that actually move surface at the top (the agent's
   // raw order is low-pid idle daemons first, which makes the ticking values easy to miss). An explicit
@@ -327,14 +344,15 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
           <table className="tbl font-mono text-xs"><thead><tr><Th k="usr" label="USER" /><Th k="pid" label="PID" /><Th k="cpu" label="%CPU" /><Th k="rssMb" label="RSS" /><Th k="stat" label="STAT" /><Th k="conn" label="接続" /><Th k="cmd" label="COMMAND" /></tr></thead>
             <tbody>{ps.map((p) => {
               const pc = conns[p.pid] ?? [];
+              const flag = live ? liveFlag(p.cmd, p.ppid, byPid) : null;
               return (
-              <tr key={p.pid}>
+              <tr key={p.pid} className={flag ? 'bg-red-50 dark:bg-red-950/30' : ''}>
                 <td>{p.usr}</td><td>{p.pid}</td>
                 <td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{live ? <span key={p.cpu} className="cellflash">{p.cpu}</span> : p.cpu}</td>
                 <td>{live ? <span key={p.rssMb} className="cellflash">{p.rssMb}M</span> : `${p.rssMb}M`}</td>
                 <td>{p.stat}</td>
                 <td className="whitespace-nowrap">{live ? <span key={pc.length} className="cellflash">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</span> : (pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>)}</td>
-                <td className="max-w-[320px] truncate" title={p.cmd}>{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
+                <td className="max-w-[320px] truncate" title={flag ? `${flag}\n${p.cmd}` : p.cmd}>{flag && <span className="mr-1 font-bold text-red-600" title={flag}>⚠</span>}{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
               </tr>);
             })}</tbody></table>
         </div>

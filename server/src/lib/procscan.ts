@@ -8,8 +8,13 @@ import { raiseAlert } from './alerts';
 const RECON_PATH = /^\/(tmp|dev\/shm|var\/tmp)\//;
 const REVERSE_SHELL = /\/dev\/tcp\/|\bbash\s+-i\b|\bsh\s+-i\b|\bnc\b[^|]*\s-e\b|0>&1|python[0-9.]*\s+-c\b[^\n]*socket/i;
 const MINER = /xmrig|minerd|cpuminer|cgminer|\bminero|stratum\+tcp|--donate-level|cryptonight|nicehash/i;
+// Unexpected parent→child: a server/DB process spawning a shell or download/network tool is a classic
+// webshell / RCE / reverse-shell precursor. Matched on the executable/command basename.
+const WEBSVC = /^(?:httpd|apache2?|nginx|php-fpm[0-9.]*|php[0-9.]*|node|java|mysqld|mariadbd|postgres|postmaster|redis-server|caddy|lighttpd|tomcat|gunicorn|uwsgi|puma|unicorn)$/i;
+const SHELLY = /^(?:bash|sh|dash|zsh|ksh|nc|ncat|netcat|socat|curl|wget|python[0-9.]*|perl|ruby|telnet|lua|xterm)$/i;
 
-interface Proc { host_id: string; name: string; pid: number; usr: string; cpu: number; rss_kb: number; exe: string | null; deleted: boolean; cmd: string }
+interface Proc { host_id: string; name: string; pid: number; ppid: number; usr: string; cpu: number; rss_kb: number; exe: string | null; deleted: boolean; cmd: string }
+const baseName = (p: Proc) => (((p.exe && p.exe.trim()) || p.cmd.split(' ')[0] || '').replace(/.*\//, '')).slice(0, 60);
 
 type Sev = 'critical' | 'high' | 'medium' | 'low';
 function classify(p: Proc): { rule: string; label: string; sev: Sev } | null {
@@ -35,18 +40,38 @@ export async function scanProcesses(): Promise<number> {
   // Latest snapshot per host.
   const latest = await q<Proc>(
     `WITH l AS (SELECT host_id, max(scanned_at) m FROM host_proc GROUP BY host_id)
-     SELECT hp.host_id, h.name, hp.pid, hp.usr, hp.cpu, hp.rss_kb, hp.exe, hp.deleted, hp.cmd
+     SELECT hp.host_id, h.name, hp.pid, hp.ppid, hp.usr, hp.cpu, hp.rss_kb, hp.exe, hp.deleted, hp.cmd
      FROM host_proc hp JOIN l ON l.host_id=hp.host_id AND hp.scanned_at=l.m JOIN hosts h ON h.id=hp.host_id
      WHERE NOT h.disabled`);
+  const classified = new Set<string>(); // host:pid already flagged, so parent→child does not double-alert
   for (const p of latest) {
     const c = classify(p);
     if (!c) continue;
+    classified.add(`${p.host_id}:${p.pid}`);
     const stem = `proc:${p.host_id}:${c.rule}:${procId(p.exe, p.cmd)}`;
     if (accepted.has(stem)) continue;
     await raiseAlert({
       kind: 'proc', severity: c.sev, hostId: p.host_id,
       title: `[${p.name}] ${c.label}：${p.cmd.split(' ')[0].slice(0, 60)}（pid ${p.pid}）`,
       detail: `ユーザー ${p.usr}｜pid ${p.pid}｜exe ${p.exe ?? '(不明)'}\ncmd: ${p.cmd.slice(0, 300)}`,
+      dedupeKey: `${stem}:${today}`,
+    });
+    n++;
+  }
+  // Unexpected parent→child: a web/app server or DB spawning a shell or network/download tool.
+  const byHost = new Map<string, Map<number, Proc>>();
+  for (const p of latest) { let m = byHost.get(p.host_id); if (!m) { m = new Map(); byHost.set(p.host_id, m); } m.set(p.pid, p); }
+  for (const p of latest) {
+    if (classified.has(`${p.host_id}:${p.pid}`)) continue; // already a stronger finding
+    const parent = p.ppid ? byHost.get(p.host_id)?.get(p.ppid) : undefined;
+    if (!parent) continue;
+    if (!WEBSVC.test(baseName(parent)) || !SHELLY.test(baseName(p))) continue;
+    const stem = `proc:${p.host_id}:suspicious-parent:${procId(p.exe, p.cmd)}`;
+    if (accepted.has(stem)) continue;
+    await raiseAlert({
+      kind: 'proc', severity: 'high', hostId: p.host_id,
+      title: `[${p.name}] サーバが不審な子プロセスを起動：${baseName(parent)} → ${baseName(p)}（pid ${p.pid}）`,
+      detail: `親 ${baseName(parent)}（pid ${parent.pid}）が ${baseName(p)} を起動。Webシェル/RCEの典型です。\n親cmd: ${parent.cmd.slice(0, 200)}\n子cmd: ${p.cmd.slice(0, 300)}｜ユーザー ${p.usr}`,
       dedupeKey: `${stem}:${today}`,
     });
     n++;
