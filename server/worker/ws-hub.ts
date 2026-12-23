@@ -10,6 +10,7 @@ import { safeEqual, sha256hex } from '../src/lib/secrets';
 import { ingestLogs } from '../src/lib/logs';
 import type { HostRow } from '../src/lib/ingest';
 import type { LogBatch, LogEntry } from '../src/lib/payload';
+import { persistProcFrame, type LiveProcFrame } from '../src/lib/pullssh';
 import { publish as livePublish, startLiveServer, rearm as liveRearm } from './live-hub';
 import { invalidateRuleCache } from '../src/lib/ruleconfig';
 
@@ -159,8 +160,10 @@ export async function startWsHub(): Promise<void> {
             livePublish('logs', ws.hostId, { entries: entries.slice(0, 500) });
           }
         } else if (ws.hostId && env.type === 'procs') {
-          // Ephemeral process snapshot: display only, never persisted (host_proc keeps its own cadence).
-          livePublish('procs', ws.hostId, env.payload ?? {});
+          // Continuous 60s process snapshot from the agent: persist it (detection + lifecycle on fresh data,
+          // viewing-independent, at the same cadence as pull) AND publish to live viewers.
+          const frame = env.payload as LiveProcFrame | undefined;
+          if (frame && Array.isArray(frame.procs)) { void persistProcFrame(ws.hostId, frame).catch(() => {}); livePublish('procs', ws.hostId, frame); }
         } else if (ws.hostId && env.type === 'exec') {
           livePublish('exec', ws.hostId, env.payload ?? {});
         }

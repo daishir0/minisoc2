@@ -86,35 +86,38 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
   // (it re-sends live:on on reconnect if viewers remain).
   type LiveCh = 'logs' | 'procs' | 'exec';
   let send: (type: string, payload: Record<string, unknown>) => void = () => { /* no socket yet */ };
+  let connected = false;
   const follow: Record<LiveCh, ReturnType<typeof setInterval> | null> = { logs: null, procs: null, exec: null };
   const stopFollow = (ch: LiveCh) => { if (follow[ch]) { clearInterval(follow[ch]!); follow[ch] = null; console.log(`[wait] live:off ${ch}`); } };
   const stopAllFollow = () => { (['logs', 'procs', 'exec'] as LiveCh[]).forEach(stopFollow); };
+  // Only LOGS are view-gated (streamed via live:on/off) — log detection runs inline at ingest, so there is
+  // no need to stream logs when nobody is watching. Processes are handled separately (continuous, below).
   const startFollow = (ch: LiveCh) => {
-    if (follow[ch]) return;
-    if (ch === 'logs') {
-      const f = createLogFollower(cfg);
-      const tick = async () => { try { const e = await f.tick(); if (e.length) send('logs', { entries: e.slice(0, 1000) }); } catch { /* best effort */ } };
-      follow.logs = setInterval(() => void tick(), 3000);
-      void tick();
-      console.log('[wait] live:on logs');
-    } else if (ch === 'procs') {
-      const tick = async () => {
-        try {
-          const procs = await collectProcesses([]);
-          const sys = await collectSys([]);
-          send('procs', {
-            scannedAt: new Date().toISOString(),
-            sys: sys ? { memUsedKb: sys.memTotalKb - sys.memAvailableKb, memTotalKb: sys.memTotalKb, swapUsedKb: sys.swapTotalKb - sys.swapFreeKb, swapTotalKb: sys.swapTotalKb, ncpu: sys.ncpu } : null,
-            procs: procs.slice(0, 120).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd.slice(0, 200) })),
-          });
-        } catch { /* best effort */ }
-      };
-      follow.procs = setInterval(() => void tick(), 4000);
-      void tick();
-      console.log('[wait] live:on procs');
-    }
-    // 'exec' (auditd EDR) streaming is added in a later phase; the server already accepts the frames.
+    if (ch !== 'logs' || follow.logs) return;
+    const f = createLogFollower(cfg);
+    const tick = async () => { try { const e = await f.tick(); if (e.length) send('logs', { entries: e.slice(0, 1000) }); } catch { /* best effort */ } };
+    follow.logs = setInterval(() => void tick(), 3000);
+    void tick();
+    console.log('[wait] live:on logs');
   };
+
+  // Processes are sampled CONTINUOUSLY every 60s whenever connected — independent of any viewer — so the
+  // server always has fresh data for detection + lifecycle, at the same quality as pull hosts (and richer:
+  // exe/deleted are available to the root agent). The server persists every frame and viewers read it live.
+  const procSample = async () => {
+    if (!connected) return;
+    try {
+      const procs = await collectProcesses([]);
+      const sys = await collectSys([]);
+      send('procs', {
+        scannedAt: new Date().toISOString(),
+        sys: sys ? { memUsedKb: sys.memTotalKb - sys.memAvailableKb, memTotalKb: sys.memTotalKb, swapUsedKb: sys.swapTotalKb - sys.swapFreeKb, swapTotalKb: sys.swapTotalKb, ncpu: sys.ncpu } : null,
+        procs: procs.slice(0, 2000).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd.slice(0, 300), exe: p.exe ?? null, deleted: !!p.deleted })),
+      });
+    } catch { /* best effort */ }
+  };
+  const procTimer = setInterval(() => void procSample(), 60_000);
+  procTimer.unref?.();
 
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.on(sig, () => { stopped = true; try { ws?.close(); } catch { /* */ } process.exit(0); });
@@ -146,7 +149,7 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
     // journal, instead of the intended in-process exponential-backoff reconnect. terminate() also drops any
     // half-open socket so the loop can back off cleanly.
     let settled = false;
-    const done = () => { if (settled) return; settled = true; if (alive) clearInterval(alive); send = () => { /* socket gone */ }; stopAllFollow(); try { sock.terminate(); } catch { /* */ } resolve(); };
+    const done = () => { if (settled) return; settled = true; connected = false; if (alive) clearInterval(alive); send = () => { /* socket gone */ }; stopAllFollow(); try { sock.terminate(); } catch { /* */ } resolve(); };
 
     sock.on('open', () => {
       attempt = 0;
@@ -167,7 +170,7 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
         if (!line.trim()) continue;
         let env: { type?: string; payload?: Record<string, unknown> };
         try { env = JSON.parse(line); } catch { continue; }
-        if (env.type === 'welcome') console.log('[wait] connected');
+        if (env.type === 'welcome') { connected = true; console.log('[wait] connected'); void procSample(); }
         else if (env.type === 'denied') { console.error('[wait] auth denied by server'); try { sock.close(); } catch { /* */ } }
         else if (env.type === 'collect' || env.type === 'update') collect(env.type);
         else if (env.type === 'config') {
