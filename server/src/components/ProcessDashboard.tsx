@@ -178,19 +178,19 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
   const [liveConn, setLiveConn] = useState(false);
   const [liveAt, setLiveAt] = useState<number | null>(null);
 
-  // Pull hosts have no resident agent (collected by scheduled SSH), so they cannot stream live. We never
-  // open the live channel for them (no pointless SSH) and show an honest note instead.
+  // Pull hosts have no resident agent, but ps is a live reading over SSH — so the worker SSH-samples it
+  // while watched (near-live, ~8s). Logs still lag, but process monitoring works. isPull only changes the
+  // labelling / staleness threshold here.
   const isPull = hosts.find((h) => h.id === host)?.kind === 'pull';
 
   // Follow the URL-driven host when controlled by the shared switcher.
   useEffect(() => { if (controlled) setHost(fixedHost || hosts[0]?.id || ''); }, [controlled, fixedHost, hosts]);
-  useEffect(() => { if (isPull && live) setLive(false); }, [isPull, live]);
 
   // Live process monitoring: while on, stream per-host snapshots over SSE (display-only, never persisted),
   // build a rolling live CPU series, and periodically pull the host's outbound connections to correlate by
   // pid. Closing the stream releases the server viewer lease (the agent stops sampling).
   useEffect(() => {
-    if (!live || !host || isPull) return;
+    if (!live || !host) return;
     setFrame(null); setCpuHist([]); setLiveConn(false); setLiveAt(null);
     const es = new EventSource(`/api/live/procs?host=${host}`);
     es.onopen = () => setLiveConn(true);
@@ -284,18 +284,17 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
           </select>
         )}
         <span className="text-xs text-muted">{loading ? '読み込み中…' : d?.scans?.length ? `直近 ${d.scans.length} スキャン` : (host ? 'このホストのプロセス情報はまだありません' : '')}</span>
-        {host && !isPull && (
-          <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
-            {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ監視中（停止）</> : '▶ ライブ監視'}
+        {host && (
+          <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} title={isPull ? 'プル型はSSHでpsを約8秒ごとに取得します' : ''} className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
+            {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ監視中（停止）</> : (isPull ? '▶ ライブ監視（SSH準ライブ）' : '▶ ライブ監視')}
           </button>
         )}
-        {host && isPull && <span className="ml-auto text-xs text-muted" title="プル型ホストは常駐エージェントを持たず、SSHで定期取得します">🔌 プル型（SSH定期取得）：ライブ監視は非対応です</span>}
       </div>
 
       {live && (
         <div className="space-y-3 rounded-lg border border-red-300 bg-red-50/40 p-3 dark:border-red-900 dark:bg-red-950/20">
-          <div className="flex items-center gap-2 text-sm font-semibold">ライブ監視<span className="ml-auto font-normal"><LiveBadge connected={liveConn} lastAt={liveAt} staleSec={10} /></span></div>
-          {!frame ? <p className="py-4 text-center text-xs text-muted">ライブ接続中… 最初のスナップショットを待っています（エージェント型のみ）。</p> : (() => {
+          <div className="flex items-center gap-2 text-sm font-semibold">ライブ監視{isPull && <span className="text-[11px] font-normal text-muted">（プル型：SSHで約8秒ごと）</span>}<span className="ml-auto font-normal"><LiveBadge connected={liveConn} lastAt={liveAt} staleSec={isPull ? 20 : 10} label={isPull ? 'SSH準ライブ' : 'ライブ'} /></span></div>
+          {!frame ? <p className="py-4 text-center text-xs text-muted">ライブ接続中… 最初のスナップショットを待っています{isPull ? '（SSH取得のため数秒かかります）' : ''}。</p> : (() => {
             const sys = frame.sys;
             const cpuTot = frame.procs.reduce((a, p) => a + (p.cpu || 0), 0);
             const memPct = sys && sys.memTotalKb ? Math.round((sys.memUsedKb / sys.memTotalKb) * 100) : null;

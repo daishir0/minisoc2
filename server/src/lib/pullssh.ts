@@ -427,6 +427,30 @@ export function parsePorts(text: string): { proto: 'tcp' | 'tcp6'; addr: string;
 export type PullStep = { step: string; status: 'run' | 'ok' | 'error'; detail?: string };
 export type OnPullStep = (s: PullStep) => void;
 
+// Lightweight, ps-only SSH poll for the /processes live view on pull hosts. Unlike pollPull (a full, ~15s
+// inventory), this fetches just the current process list + memory, so it can run every few seconds while a
+// viewer is watching. ps is a live reading (not log-lagged), so pull hosts CAN be monitored near-live this
+// way. Read-only; nothing is written on the remote.
+export interface LiveProcFrame { scannedAt: string; sys: { memUsedKb: number; memTotalKb: number; swapUsedKb: number; swapTotalKb: number; ncpu: number } | null; procs: { pid: number; ppid: number; user: string; cpu: number; rss: number; cmd: string }[] }
+export async function pullProcsLive(hostId: string): Promise<LiveProcFrame | null> {
+  const t = await q1<PullTarget>('SELECT * FROM pull_targets WHERE host_id=$1', [hostId]);
+  if (!t) return null;
+  const script = "echo @@P@@; ps -axww -o pid,ppid,user,pcpu,rss,vsz,stat,etime,args 2>/dev/null | head -n 2000; echo @@M@@; cat /proc/meminfo 2>/dev/null | grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):'; echo @@C@@; nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null";
+  const res = await runRemote(t, script, 12_000);
+  if (!res.stdout.includes('@@P@@')) return null;
+  const pSec = res.stdout.split('@@M@@')[0].split('@@P@@')[1] ?? '';
+  const mSec = (res.stdout.split('@@M@@')[1] ?? '').split('@@C@@')[0] ?? '';
+  const cSec = (res.stdout.split('@@C@@')[1] ?? '').trim();
+  const procs = parseProc(pSec).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd }));
+  const mem: Record<string, number> = {};
+  for (const line of mSec.split('\n')) { const m = line.match(/^(\w+):\s*(\d+)/); if (m) mem[m[1]] = Number(m[2]); }
+  const ncpu = Number(cSec.split('\n')[0]) || 0;
+  const sys = mem.MemTotal
+    ? { memTotalKb: mem.MemTotal, memUsedKb: mem.MemTotal - (mem.MemAvailable ?? 0), swapTotalKb: mem.SwapTotal ?? 0, swapUsedKb: (mem.SwapTotal ?? 0) - (mem.SwapFree ?? 0), ncpu }
+    : null;
+  return { scannedAt: new Date().toISOString(), sys, procs };
+}
+
 export async function pollPull(hostId: string, onStep?: OnPullStep): Promise<{ ok: boolean; packages?: number; logs?: number; error?: string }> {
   const step: OnPullStep = onStep ?? (() => {});
   // Pull hosts have no agent to time the scan, so measure the server-side SSH collection ourselves — the
