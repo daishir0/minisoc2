@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Masked } from '@/components/Mask';
+import { Masked, MaskFree } from '@/components/Mask';
 
 // Per-host process dashboard: suspicious alerts, memory (stacked RSS by top process) and CPU time series,
 // a searchable ps inventory, and per-PID CPU/RSS trends — all from /api/processes (host_proc snapshots).
@@ -18,6 +18,8 @@ interface Data {
   pids: Pid[];
   suspicious: { severity: string; title: string; detail: string }[];
 }
+interface LiveProc { pid: number; ppid: number; user: string; cpu: number; rss: number; cmd: string }
+interface LiveFrame { scannedAt: string; sys: { memUsedKb: number; memTotalKb: number; swapUsedKb: number; swapTotalKb: number; ncpu: number } | null; procs: LiveProc[] }
 const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
 type PsKey = 'usr' | 'pid' | 'cpu' | 'rssMb' | 'stat' | 'cmd';
 const fmtMB = (v: number) => (v >= 1024 ? (v / 1024).toFixed(1) + 'GB' : v + 'MB');
@@ -153,9 +155,44 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
   const [sel, setSel] = useState(0);
   const [sortK, setSortK] = useState<PsKey | ''>('');
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
+  const [live, setLive] = useState(false);
+  const [frame, setFrame] = useState<LiveFrame | null>(null);
+  const [cpuHist, setCpuHist] = useState<{ t: string; v: number }[]>([]);
+  const [conns, setConns] = useState<Record<number, { raddr: string; rport: number }[]>>({});
 
   // Follow the URL-driven host when controlled by the shared switcher.
   useEffect(() => { if (controlled) setHost(fixedHost || hosts[0]?.id || ''); }, [controlled, fixedHost, hosts]);
+
+  // Live process monitoring: while on, stream per-host snapshots over SSE (display-only, never persisted),
+  // build a rolling live CPU series, and periodically pull the host's outbound connections to correlate by
+  // pid. Closing the stream releases the server viewer lease (the agent stops sampling).
+  useEffect(() => {
+    if (!live || !host) return;
+    setFrame(null); setCpuHist([]);
+    const es = new EventSource(`/api/live/procs?host=${host}`);
+    es.onmessage = (ev) => {
+      let f: LiveFrame; try { f = JSON.parse(ev.data); } catch { return; }
+      if (!f || !Array.isArray(f.procs)) return;
+      setFrame(f);
+      const cpuTot = f.procs.reduce((a, p) => a + (p.cpu || 0), 0);
+      const t = new Date(f.scannedAt || Date.now()).toLocaleTimeString('ja-JP');
+      setCpuHist((prev) => [...prev, { t, v: Math.round(cpuTot * 10) / 10 }].slice(-40));
+    };
+    es.onerror = () => { /* EventSource retries */ };
+    return () => es.close();
+  }, [live, host]);
+  useEffect(() => {
+    if (!live || !host) { setConns({}); return; }
+    let stop = false;
+    const load = () => fetch(`/api/netconn?host=${host}`).then((r) => (r.ok ? r.json() : { conns: [] })).then((j) => {
+      if (stop) return;
+      const by: Record<number, { raddr: string; rport: number }[]> = {};
+      for (const c of (j.conns ?? [])) if (c.pid) (by[c.pid] ??= []).push({ raddr: c.raddr, rport: c.rport });
+      setConns(by);
+    }).catch(() => { /* keep previous */ });
+    load(); const iv = setInterval(load, 15_000);
+    return () => { stop = true; clearInterval(iv); };
+  }, [live, host]);
 
   useEffect(() => {
     if (!host) return;
@@ -189,7 +226,56 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
           </select>
         )}
         <span className="text-xs text-muted">{loading ? '読み込み中…' : d?.scans?.length ? `直近 ${d.scans.length} スキャン` : (host ? 'このホストのプロセス情報はまだありません' : '')}</span>
+        {host && (
+          <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
+            {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ監視中（停止）</> : '▶ ライブ監視'}
+          </button>
+        )}
       </div>
+
+      {live && (
+        <div className="space-y-3 rounded-lg border border-red-300 bg-red-50/40 p-3 dark:border-red-900 dark:bg-red-950/20">
+          <div className="flex items-center gap-2 text-sm font-semibold"><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-red-600" />ライブ監視{frame?.scannedAt && <span className="ml-auto text-[11px] font-normal text-muted">更新 {new Date(frame.scannedAt).toLocaleTimeString('ja-JP')}（数秒ごと）</span>}</div>
+          {!frame ? <p className="py-4 text-center text-xs text-muted">ライブ接続中… 最初のスナップショットを待っています（エージェント型のみ）。</p> : (() => {
+            const sys = frame.sys;
+            const cpuTot = frame.procs.reduce((a, p) => a + (p.cpu || 0), 0);
+            const memPct = sys && sys.memTotalKb ? Math.round((sys.memUsedKb / sys.memTotalKb) * 100) : null;
+            const cpuPct = sys && sys.ncpu ? Math.round((cpuTot / (sys.ncpu * 100)) * 100) : null;
+            const bar = (pct: number | null) => pct == null ? 'bg-slate-300' : pct >= 90 ? 'bg-red-600' : pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500';
+            const liveQ = q.trim().toLowerCase();
+            const top = [...frame.procs].filter((p) => !liveQ || p.cmd.toLowerCase().includes(liveQ) || p.user.toLowerCase().includes(liveQ)).sort((a, b) => b.cpu - a.cpu).slice(0, 60);
+            return (<>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="rounded border border-line bg-panel p-2"><div className="text-[11px] text-muted">CPU合計</div><div className="text-lg font-bold tabular-nums">{Math.round(cpuTot)}%{sys ? <span className="text-xs font-normal text-muted"> / {sys.ncpu * 100}%</span> : ''}</div><div className="mt-1 h-1.5 overflow-hidden rounded bg-bg"><div className={`h-full ${bar(cpuPct)}`} style={{ width: `${Math.min(100, cpuPct ?? 0)}%` }} /></div></div>
+                <div className="rounded border border-line bg-panel p-2"><div className="text-[11px] text-muted">メモリ</div><div className="text-lg font-bold tabular-nums">{sys ? fmtMB(Math.round(sys.memUsedKb / 1024)) : '—'}{sys ? <span className="text-xs font-normal text-muted"> / {fmtMB(Math.round(sys.memTotalKb / 1024))}</span> : ''}</div><div className="mt-1 h-1.5 overflow-hidden rounded bg-bg"><div className={`h-full ${bar(memPct)}`} style={{ width: `${Math.min(100, memPct ?? 0)}%` }} /></div></div>
+                <div className="rounded border border-line bg-panel p-2"><div className="text-[11px] text-muted">スワップ使用</div><div className="text-lg font-bold tabular-nums">{sys ? fmtMB(Math.round(sys.swapUsedKb / 1024)) : '—'}</div></div>
+                <div className="rounded border border-line bg-panel p-2"><div className="text-[11px] text-muted">プロセス数</div><div className="text-lg font-bold tabular-nums">{frame.procs.length}</div></div>
+              </div>
+              {cpuHist.length > 1 && (
+                <div className="rounded border border-line bg-panel p-2">
+                  <div className="mb-1 text-[11px] text-muted">CPU合計（ライブ）</div>
+                  <Chart scans={cpuHist.map((x) => x.t)} mode="line" h={90} unit="%" pl={34} series={[{ color: 'var(--accent)', vals: cpuHist.map((x) => x.v) }]} maxLine={sys ? { value: sys.ncpu * 100, label: `${sys.ncpu}×100%` } : undefined} />
+                </div>
+              )}
+              <div className="overflow-x-auto rounded border border-line bg-panel">
+                <table className="tbl font-mono text-xs"><thead><tr><th>USER</th><th>PID</th><th>%CPU</th><th>RSS</th><th>接続</th><th>COMMAND</th></tr></thead>
+                  <tbody>{top.map((p) => {
+                    const pc = conns[p.pid] ?? [];
+                    return (
+                      <tr key={p.pid}>
+                        <td>{p.user}</td><td>{p.pid}</td>
+                        <td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{Math.round(p.cpu * 10) / 10}</td>
+                        <td>{fmtMB(Math.round(p.rss / 1024))}</td>
+                        <td className="whitespace-nowrap">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</td>
+                        <td className="max-w-[320px] truncate" title={p.cmd}><MaskFree>{p.cmd}</MaskFree></td>
+                      </tr>);
+                  })}</tbody></table>
+              </div>
+              <p className="text-[11px] text-muted">上位60プロセスを%CPU順に表示（上の検索欄で絞り込み）。「接続」はこのホストの最新の外向き通信をPIDで突き合わせたもの。ライブ値は表示専用で保存されません。</p>
+            </>);
+          })()}
+        </div>
+      )}
 
       {d?.summary && (
         <div className="flex flex-wrap gap-2 text-sm">
@@ -273,7 +359,7 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
             <tbody>{ps.map((p) => (
               <tr key={p.pid}>
                 <td>{p.usr}</td><td>{p.pid}</td><td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{p.cpu}</td><td>{p.rssMb}M</td><td>{p.stat}</td>
-                <td className="max-w-[320px] truncate" title={p.cmd}>{p.deleted ? '⚠(deleted) ' : ''}{p.cmd}</td>
+                <td className="max-w-[320px] truncate" title={p.cmd}>{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
               </tr>))}
             </tbody></table>
         </div>
