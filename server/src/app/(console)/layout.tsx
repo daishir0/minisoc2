@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { Masked, MaskProvider, MaskToggle } from '@/components/Mask';
 import { MobileNav, TopNav } from '@/components/Nav';
+import { LiveAlerts } from '@/components/LiveAlerts';
 import { SearchToggle } from '@/components/SearchToggle';
 import { AccountMenu } from '@/components/AccountMenu';
 import { requireUser } from '@/lib/auth';
@@ -38,6 +39,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
         <MobileNav badges={badges} />
       </header>
       <main className="mx-auto max-w-7xl space-y-6 overflow-x-hidden px-4 py-6">{children}</main>
+      <LiveAlerts />
     </div>
     </MaskProvider>
   );

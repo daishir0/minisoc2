@@ -10,7 +10,8 @@ import { RUNTIME_PRODUCT_LIST } from '@/lib/runtime';
 import type { KeyCheck } from '@/lib/integrations';
 import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
-import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, renamePasskeyAction } from '../actions';
+import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, renamePasskeyAction, saveRules, testLogLine } from '../actions';
+import { getRulesForUi } from '@/lib/ruleconfig';
 import { IntegrationsPanel } from '@/components/IntegrationsPanel';
 import { InlineEdit } from '@/components/InlineEdit';
 import { ConfirmButton } from '@/components/ConfirmButton';
@@ -48,7 +49,11 @@ function Field({ label, children, hint }: { label: string; children: React.React
 }
 
 const TABS: { k: string; label: string }[] = [
-  { k: 'notify', label: '通知・ルール' }, { k: 'integrations', label: '連携・APIキー' }, { k: 'account', label: 'アカウント・認証' },
+  { k: 'notify', label: '通知・ルール' }, { k: 'rules', label: '検知ルール' }, { k: 'integrations', label: '連携・APIキー' }, { k: 'account', label: 'アカウント・認証' },
+];
+const RULE_SEVS: string[] = ['critical', 'high', 'medium', 'low', 'info'];
+const RULE_NOTIFY: { v: string; label: string }[] = [
+  { v: 'web', label: '画面に通知' }, { v: 'mail', label: '画面＋即時メール' }, { v: 'off', label: '記録のみ（通知なし）' },
 ];
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ totp?: string; user?: string; tab?: string; intg?: string }> }) {
   const mail = await getMail();
@@ -71,6 +76,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const { totp: totpState, user: userMsg } = sp;
   const tab = TABS.some((t) => t.k === sp.tab) ? sp.tab! : 'notify';
+  const rules = tab === 'rules' ? await getRulesForUi() : [];
   const intg = await integrationStatus();
   const checks = await getSetting<Record<string, KeyCheck>>('integration_checks', {});
   const user = await currentUser();
@@ -158,6 +164,63 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </ActionForm>
       </Card>
       </>)}
+
+      {tab === 'rules' && (
+        <Card title="検知ルール（ログ）">
+          <p className="mb-3 text-sm text-muted">ログ1行ごとに評価する高シグナルの検知ルールです。各ルールの<b>有効/無効・重大度・しきい値・通知先</b>を調整でき、<b>保存すると即時反映</b>されます（再起動不要）。判定ロジック（正規表現）は安全性確保のためコード側に固定で、ここでは運用パラメータのみ変更します。</p>
+          <ActionForm action={saveRules} className="space-y-2">
+            {(['web', 'log'] as const).map((catKey) => {
+              const group = rules.filter((r) => r.category === catKey);
+              if (!group.length) return null;
+              return (
+                <div key={catKey} className="space-y-2">
+                  <div className="mt-2 text-xs font-semibold text-muted">{catKey === 'web' ? 'Webアクセスログ' : 'システム/認証ログ'}</div>
+                  {group.map((r) => (
+                    <div key={r.id} className="rounded-lg border border-line bg-bg p-3">
+                      <label className="flex items-start gap-2">
+                        <input type="checkbox" name={`enabled_${r.id}`} defaultChecked={r.enabled} className="mt-1" />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium">{r.title}{r.overridden && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-amber-950 dark:text-amber-200">変更済み</span>}</span>
+                          <span className="block text-[11px] text-muted">ID: {r.id}・{r.mode === 'firstseen' ? '初見で通知' : r.mode === 'threshold' ? '件数しきい値' : '都度（1時間に1回に抑制）'}</span>
+                        </span>
+                      </label>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <label className="flex items-center gap-1">重大度
+                          <select name={`sev_${r.id}`} defaultValue={r.severity} className="input w-auto py-1 text-xs">
+                            {RULE_SEVS.map((s) => <option key={s} value={s}>{SEV_LABEL[s] ?? s}</option>)}
+                          </select>
+                        </label>
+                        {r.mode === 'threshold' && (
+                          <label className="flex items-center gap-1">しきい値
+                            <input name={`tc_${r.id}`} type="number" min={1} defaultValue={r.thresholdCount ?? ''} className="input w-16 py-1 text-xs" /> 件 /
+                            <input name={`wm_${r.id}`} type="number" min={1} defaultValue={r.windowMin ?? ''} className="input w-16 py-1 text-xs" /> 分
+                          </label>
+                        )}
+                        <label className="flex items-center gap-1">通知先
+                          <select name={`notify_${r.id}`} defaultValue={r.notify} className="input w-auto py-1 text-xs">
+                            {RULE_NOTIFY.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+            <div className="mt-2 border-t border-line pt-4"><button className="btn">保存（即時反映）</button></div>
+          </ActionForm>
+
+          <div className="mt-6 border-t border-line pt-4">
+            <h3 className="mb-2 text-sm font-semibold">ルールのテスト</h3>
+            <p className="mb-2 text-xs text-muted">ログ1行を貼り付けると、どのルールに一致するか（現在の有効/無効を反映）を確認できます。</p>
+            <ActionForm action={testLogLine} className="space-y-2">
+              <input name="source" placeholder="ソース（任意・例 journal:sshd / access_log）" className="input w-full text-sm" />
+              <input name="message" placeholder="ログ行を貼り付け" className="input w-full text-sm" />
+              <button className="btn text-sm">テスト</button>
+            </ActionForm>
+          </div>
+        </Card>
+      )}
 
       {tab === 'integrations' && (
         <Card title="連携・APIキー">

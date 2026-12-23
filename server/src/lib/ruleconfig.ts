@@ -59,3 +59,61 @@ export function invalidateRuleCache(): void {
   cache = null;
   cachedAt = 0;
 }
+
+// ---- UI support: merge the built-in rule metadata (code) with the stored overrides ----
+import { RULES } from './rules';
+
+export type RuleMode = 'firstseen' | 'threshold' | 'rate';
+export interface RuleUi {
+  id: string;
+  title: string;
+  category: 'log' | 'web';
+  mode: RuleMode;
+  enabled: boolean;
+  severity: RuleSev;
+  thresholdCount: number | null;
+  windowMin: number | null;
+  notify: RuleNotify;
+  overridden: boolean; // an operator has changed it from the code default
+  def: { severity: RuleSev; thresholdCount: number | null; windowMin: number | null; notify: RuleNotify };
+}
+
+export function builtinDefaults(id: string): { severity: RuleSev; thresholdCount: number | null; windowMin: number | null; notify: RuleNotify; mode: RuleMode; category: 'log' | 'web'; title: string } | null {
+  const r = RULES.find((x) => x.id === id);
+  if (!r) return null;
+  return {
+    severity: r.severity as RuleSev,
+    thresholdCount: r.threshold?.count ?? null,
+    windowMin: r.threshold?.windowMin ?? null,
+    notify: r.alert === false ? 'off' : 'web',
+    mode: r.firstSeen ? 'firstseen' : r.threshold ? 'threshold' : 'rate',
+    category: r.source ? 'web' : 'log',
+    title: r.title,
+  };
+}
+
+// Reads the raw rows fresh (no cache) so the settings screen always reflects the latest save.
+export async function getRulesForUi(): Promise<RuleUi[]> {
+  let rows = new Map<string, RuleOverride>();
+  try {
+    const r = await q<Row>('SELECT id, enabled, severity, threshold_count, window_min, notify FROM rule_config WHERE is_builtin');
+    for (const x of r) rows.set(x.id, { enabled: x.enabled, severity: (x.severity as RuleSev | null) ?? null, thresholdCount: x.threshold_count, windowMin: x.window_min, notify: (x.notify as RuleNotify | null) ?? null });
+  } catch { rows = new Map(); }
+  return RULES.map((r) => {
+    const d = builtinDefaults(r.id)!;
+    const o = rows.get(r.id);
+    return {
+      id: r.id,
+      title: r.title,
+      category: d.category,
+      mode: d.mode,
+      enabled: o?.enabled ?? true,
+      severity: (o?.severity ?? d.severity),
+      thresholdCount: o?.thresholdCount ?? d.thresholdCount,
+      windowMin: o?.windowMin ?? d.windowMin,
+      notify: (o?.notify ?? d.notify),
+      overridden: !!o,
+      def: { severity: d.severity, thresholdCount: d.thresholdCount, windowMin: d.windowMin, notify: d.notify },
+    };
+  });
+}

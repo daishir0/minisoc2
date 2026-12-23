@@ -11,6 +11,7 @@ import { ingestLogs } from '../src/lib/logs';
 import type { HostRow } from '../src/lib/ingest';
 import type { LogBatch, LogEntry } from '../src/lib/payload';
 import { publish as livePublish, startLiveServer, rearm as liveRearm } from './live-hub';
+import { invalidateRuleCache } from '../src/lib/ruleconfig';
 
 type Verb = 'collect' | 'rematch' | 'update' | 'config';
 const VERBS = new Set<Verb>(['collect', 'rematch', 'update', 'config']);
@@ -84,6 +85,12 @@ async function startListener(): Promise<void> {
         try { livePublish('alerts', '', JSON.parse(String(msg.payload ?? '{}'))); } catch { /* ignore */ }
         return;
       }
+      if (msg.channel === 'rules_changed') {
+        // An operator saved rule tuning in the console: drop this process's rule cache so the next log
+        // batch (pull-host or live ingest handled here) applies it immediately.
+        invalidateRuleCache();
+        return;
+      }
       const [hostId, verb] = String(msg.payload ?? '').split(':');
       if (!hostId || !VERBS.has(verb as Verb)) return;
       void pushToHost(hostId, verb as Verb).then((ok) => log(`notify ${verb} ${hostId.slice(0, 8)} -> ${ok ? 'delivered' : 'offline'}`));
@@ -92,7 +99,8 @@ async function startListener(): Promise<void> {
     await c.connect();
     await c.query('LISTEN agent_cmd');
     await c.query('LISTEN alert_new');
-    log('listening on agent_cmd, alert_new');
+    await c.query('LISTEN rules_changed');
+    log('listening on agent_cmd, alert_new, rules_changed');
   };
   await connect();
 }

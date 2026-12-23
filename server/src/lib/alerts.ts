@@ -3,6 +3,7 @@ import { sendMail } from './mail';
 import { getMail, getPolicy, type PolicySettings } from './settings';
 import { atLeast, sevInSql } from './severity';
 import { CVE_SELECT, CVE_JOIN, cveScore, cveSort, groupByCve, type CveRow } from './mailfmt';
+import { getRuleOverrides } from './ruleconfig';
 
 const nul = (x: string) => x.replace(/\u0000/g, '|'); // Postgres text rejects NUL
 
@@ -66,6 +67,13 @@ async function immediate(a: { kind: string; severity: string; dedupe_key: string
   // signals: they stay open alerts (counted in the daily digest and on the host page) but never fire an
   // immediate "threat detected" mail — they belong in the daily summary, not the inbox.
   if (a.dedupe_key.startsWith('web-gap:') || a.dedupe_key.startsWith('logack:')) return false;
+  // Log rules are governed solely by their per-rule notify setting so real-time detection does not flood the
+  // inbox: 'mail' emails immediately, 'web' (the default) shows on screen + daily digest only. ('off' never
+  // creates the alert.) An operator opts a rule into immediate mail in 設定 ▸ 検知ルール.
+  if (a.kind === 'log') {
+    const ov = (await getRuleOverrides()).get(a.dedupe_key.split(':')[1] ?? '');
+    return ov?.notify === 'mail';
+  }
   if (a.kind === 'vuln') { const e = await vulnEpss(a.dedupe_key); return (e != null && e >= ACT_EPSS) || atLeast(a.severity, policy.mailLevel); }
   if (a.kind === 'watch') {
     if (policy.watchAlwaysImmediate) return true;

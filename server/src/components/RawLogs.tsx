@@ -38,6 +38,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
   const [showPrompt, setShowPrompt] = useState(false);
   const [showTrusted, setShowTrusted] = useState(false); // default: hide trusted-IP lines
   const [hl, setHl] = useState(''); // selected text → highlight across raw logs
+  const [live, setLive] = useState(false); // live-tail (SSE) for the selected host
   const ctx: Ctx = { hosts, ruleTitles };
   const reqId = useRef(0);
 
@@ -72,6 +73,32 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
       .finally(() => { if (id === reqId.current) setLoading(false); });
   }, [filter]);
 
+  // Live tail: while on (and a specific host is selected), subscribe to the host's live log stream and
+  // prepend new lines on top (newest-first, same as the backlog). Honours the text/source filter and the
+  // 300-line cap. The browser EventSource reconnects on its own; closing it releases the server-side viewer
+  // lease (which stops the agent streaming). Turning live off, or leaving the page, closes it.
+  useEffect(() => {
+    if (!live || !filter.host) return;
+    const hostName = hosts[filter.host] ?? filter.host;
+    const q = (filter.q ?? '').toLowerCase();
+    const src = filter.source ?? '';
+    const es = new EventSource(`/api/live/logs?host=${filter.host}`);
+    es.onmessage = (ev) => {
+      let payload: { entries?: { s: string; m: string; t?: string }[] };
+      try { payload = JSON.parse(ev.data); } catch { return; }
+      const incoming = (payload.entries ?? []).filter((e) => (!q || e.m.toLowerCase().includes(q)) && (!src || e.s === src));
+      if (!incoming.length) return;
+      const now = new Date().toISOString();
+      const mapped: Line[] = incoming.map((e) => ({ ts: e.t ?? null, received_at: now, source: e.s, message: e.m, host: hostName }));
+      setLines((prev) => [...mapped.reverse(), ...(prev ?? [])].slice(0, 300));
+    };
+    es.onerror = () => { /* EventSource retries automatically */ };
+    return () => es.close();
+  }, [live, filter.host, filter.q, filter.source, hosts]);
+
+  // Live tail needs a specific host; dropping to 全ホスト turns it off.
+  useEffect(() => { if (!filter.host && live) setLive(false); }, [filter.host, live]);
+
   // 'host' is driven by the top host switcher (shown as a static label), so it is not a removable chip here.
   const conds = (Object.keys(filter) as LogField[]).filter((k) => k !== 'hours' && k !== 'host' && filter[k]);
   const hours = filter.hours ?? '24';
@@ -92,7 +119,15 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
         </div>
       )}
 
-      <div className="mb-2 text-xs text-muted">対象ホスト：<span className="font-medium text-fg">{filter.host ? <Masked kind="host">{hostName || filter.host}</Masked> : '全ホスト'}</span>（上の「ホスト」タブで切替）</div>
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span>対象ホスト：<span className="font-medium text-fg">{filter.host ? <Masked kind="host">{hostName || filter.host}</Masked> : '全ホスト'}</span>（上の「ホスト」タブで切替）</span>
+        {filter.host ? (
+          <button type="button" onClick={() => setLive((v) => !v)} aria-pressed={live} className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-semibold ${live ? 'border-transparent bg-red-600 text-white' : 'border-line text-muted hover:text-fg'}`}>
+            {live ? <><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-white" />ライブ追尾中（停止）</> : '▶ ライブ追尾'}
+          </button>
+        ) : <span className="ml-auto">ホストを選ぶとライブ追尾できます</span>}
+      </div>
+      {live && <div className="mb-2 text-xs text-green-600">新しいログがこの上にリアルタイムで流れてきます{filter.q ? `（「${filter.q}」に一致する行のみ）` : ''}。</div>}
       <form className="mb-3 grid grid-cols-2 gap-2 text-sm sm:flex sm:flex-wrap" onSubmit={(e) => e.preventDefault()}>
         <select value={filter.cat ?? ''} onChange={(e) => set({ cat: e.target.value })} className="input sm:w-auto">
           <option value="">カテゴリ：すべて</option>{Object.keys(CAT_LABEL).map((k) => <option key={k} value={k}>{CAT_LABEL[k]}</option>)}

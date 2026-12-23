@@ -17,6 +17,8 @@ import { parseTaskKey } from '@/lib/tasks';
 import { encryptPassword, getMail, getPolicy, setSetting, getSetting, getIntegrations, type Integrations, type IntegrationKey, type MailSettings, type PolicySettings } from '@/lib/settings';
 import { validateIntegration, type KeyCheck } from '@/lib/integrations';
 import { parseAllowList } from '@/lib/ipallow';
+import { RULES, matchLine } from '@/lib/rules';
+import { invalidateRuleCache, getRuleOverrides, builtinDefaults } from '@/lib/ruleconfig';
 
 export type Result = { ok?: string; error?: string; token?: string; id?: string };
 
@@ -116,6 +118,55 @@ export async function savePolicy(_: Result, fd: FormData): Promise<Result> {
   revalidatePath('/settings');
   const bad = parseAllowList(String(fd.get('defaultAllowedIps') ?? '')).bad;
   return { ok: bad.length ? `保存しました。無効な許可IPは無視しました：${bad.slice(0, 5).join(', ')}` : '保存しました。' };
+}
+
+// Per-rule tuning for the built-in log rules. Writes a rule_config row only when a rule differs from its
+// code default (a row equal to the default is removed, keeping "empty table == stock behaviour"). Takes
+// effect immediately: the local cache is dropped and other processes are told to reload via pg_notify.
+export async function saveRules(_: Result, fd: FormData): Promise<Result> {
+  await requireUser();
+  const SEVS = new Set(['critical', 'high', 'medium', 'low', 'info']);
+  const NOTIFY = new Set(['web', 'mail', 'off']);
+  for (const r of RULES) {
+    const d = builtinDefaults(r.id)!;
+    const enabled = fd.get(`enabled_${r.id}`) === 'on';
+    let sev = String(fd.get(`sev_${r.id}`) ?? d.severity); if (!SEVS.has(sev)) sev = d.severity;
+    let notify = String(fd.get(`notify_${r.id}`) ?? d.notify); if (!NOTIFY.has(notify)) notify = d.notify;
+    const tcRaw = fd.get(`tc_${r.id}`); const wmRaw = fd.get(`wm_${r.id}`);
+    const tc = d.mode === 'threshold' && tcRaw != null && String(tcRaw) !== '' ? Math.max(1, Math.round(Number(tcRaw) || 0)) : d.thresholdCount;
+    const wm = d.mode === 'threshold' && wmRaw != null && String(wmRaw) !== '' ? Math.max(1, Math.round(Number(wmRaw) || 0)) : d.windowMin;
+    const isDefault = enabled && sev === d.severity && notify === d.notify && tc === d.thresholdCount && wm === d.windowMin;
+    if (isDefault) {
+      await q('DELETE FROM rule_config WHERE id=$1 AND is_builtin', [r.id]);
+    } else {
+      await q(
+        `INSERT INTO rule_config(id, is_builtin, enabled, title, category, severity, threshold_count, window_min, notify, updated_at)
+         VALUES ($1, true, $2, $3, $4, $5, $6, $7, $8, now())
+         ON CONFLICT (id) DO UPDATE SET enabled=EXCLUDED.enabled, severity=EXCLUDED.severity, threshold_count=EXCLUDED.threshold_count, window_min=EXCLUDED.window_min, notify=EXCLUDED.notify, updated_at=now()`,
+        [r.id, enabled, r.title, d.category, sev, tc, wm, notify],
+      );
+    }
+  }
+  invalidateRuleCache();
+  try { await q("SELECT pg_notify('rules_changed', '1')"); } catch { /* best effort; the 15s TTL still refreshes */ }
+  revalidatePath('/settings');
+  return { ok: 'ルールを保存しました（即時反映）。' };
+}
+
+// Test which built-in rules a sample log line would trigger (uses the real matcher). Honours current
+// enable/disable so the result reflects live behaviour.
+export async function testLogLine(_: Result, fd: FormData): Promise<Result> {
+  await requireUser();
+  const source = String(fd.get('source') ?? '').slice(0, 200);
+  const message = String(fd.get('message') ?? '').slice(0, 4000);
+  if (!message) return { error: 'テストするログ行を入力してください。' };
+  const overrides = await getRuleOverrides();
+  const disabled = new Set<string>();
+  for (const [id, o] of overrides) if (!o.enabled) disabled.add(id);
+  const hits = matchLine(source || 'journal:test', message, new Date(), disabled);
+  if (!hits.length) return { ok: 'どのルールにも一致しませんでした。' };
+  const titles = hits.map((h) => h.rule.title).join(' / ');
+  return { ok: `一致：${titles}` };
 }
 
 // Third-party API keys: a non-empty value sets (encrypts) the key; an empty value keeps the current one
