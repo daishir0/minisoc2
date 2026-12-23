@@ -10,6 +10,9 @@ import { loadConfig, saveConfig, minisoc2Home, type AgentConfig } from './config
 import { killOtherWaits, writeWaitState, scheduleInstall } from './schedule.js';
 import { createLogFollower } from './collect/logs.js';
 import { collectProcesses, collectSys } from './collect/process.js';
+import { checkForUpdate, pickBuild } from './update.js';
+
+const SELF_UPDATE_MIN = 20; // how often the resident daemon checks for a newer signed build
 
 // A server-pushed config may set ANY collection field, including scope-expanding ones (scanPaths,
 // aidePaths, logFiles). This is deliberate and gated on the SERVER: the dashboard requires the operator
@@ -50,6 +53,29 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
   killOtherWaits(); // we are the fresh control channel → retire any previous/old-version `wait`
   writeWaitState(version); // record pid+version so `run` can detect an outdated resident wait
   let stopped = false;
+
+  // Keep the long-lived daemon current. The hourly `run` upgrades the COLLECTING binary, but a resident
+  // wait only picks a newer build at (re)start, and systemd (Restart=always) restarts it only on a crash —
+  // so without this a stable old wait would stream forever on an outdated version (observed 2026-12-12).
+  // Here we periodically fetch a newer signed build and, when one has landed locally, exit(0); systemd then
+  // restarts `minisoc2.mjs wait` and the entry hand-off (main.ts) re-execs the newest build's wait.
+  // pickBuild only returns a strictly-newer local build, so once current it stays put (no restart loop).
+  // (Requires the Restart=always unit from the install docs; a bare ensureWait-spawned wait upgrades on the
+  // next hourly run instead.)
+  const selfUpdate = setInterval(() => {
+    void (async () => {
+      try {
+        await checkForUpdate(cfg, version);
+        if (pickBuild(cfg, version)) {
+          console.log('[wait] newer build downloaded → exiting to restart into it');
+          stopped = true;
+          try { ws?.close(); } catch { /* */ }
+          process.exit(0);
+        }
+      } catch { /* try again next interval */ }
+    })();
+  }, SELF_UPDATE_MIN * 60_000);
+  selfUpdate.unref?.();
   let attempt = 0;
   let collecting = false;
   let ws: WebSocket | null = null;
