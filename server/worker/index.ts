@@ -452,7 +452,11 @@ async function logRetention() {
   const dropped = await dropOldPartitions(policy.logRetentionDays);
   if (dropped.length) log(`dropped raw log partitions: ${dropped.join(', ')}`);
   await q("DELETE FROM log_hits WHERE ts < now() - ($1 || ' days')::interval", [String(Math.max(policy.logRetentionDays, 90))]);
-  await q("DELETE FROM host_proc WHERE scanned_at < now() - interval '14 days'");
+  // Raw process snapshots are now taken every ~60s on every host, so keep only a short window (live view +
+  // detection + trend charts all use recent scans); the long-term record is the compact host_proc_event
+  // lifecycle (30 days). This caps the 60s-cadence volume.
+  await q("DELETE FROM host_proc WHERE scanned_at < now() - interval '2 days'");
+  await q("DELETE FROM host_sys WHERE scanned_at < now() - interval '2 days'");
   await q("DELETE FROM disk_daily WHERE day < now()::date - 400"); // storage trend: ~13 months of daily points
   await pruneLogSeen();
   await ensurePartition(new Date(Date.now() + 86400_000).toISOString().slice(0, 10));
@@ -781,7 +785,7 @@ async function tick(n: number) {
     ['scanDisk', scanDisk, 30],
     ['logSpikes', logSpikes, 30],
     ['webDaily', webDaily, 30],
-    ['procScan', async () => { const n = await scanProcesses(); if (n) log(`procScan: ${n} alerts`); }, 5],
+    ['procScan', async () => { const n = await scanProcesses(); if (n) log(`procScan: ${n} alerts`); }, 3],
     ['procLifecycle', async () => { const n = await procLifecycle(); if (n) log(`procLifecycle: ${n} hosts updated`); }, 2],
     ['cryptoScan', async () => { const n = await scanCrypto(); if (n) log(`cryptoScan: ${n} alerts`); }, 60],
     ['iocRefresh', async () => { const n = await refreshIocFeeds(); if (n) log(`iocRefresh: ${n} indicators`); }, 180],
