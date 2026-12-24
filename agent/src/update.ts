@@ -3,7 +3,7 @@
 // Any failure falls back to the newest build already on disk (best effort, never blocks a run).
 import { spawnSync } from 'node:child_process';
 import { verify } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { minisoc2Home, type AgentConfig } from './config.js';
 import { cmpVersion, errMsg, sha256 } from './util.js';
@@ -78,6 +78,19 @@ export async function checkForUpdate(cfg: AgentConfig, self: string): Promise<Up
     const dir = join(versionsDir(), target);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'minisoc2.mjs'), body, { mode: 0o755 });
+    // Keep the entry dispatcher (~/.minisoc2/minisoc2.mjs) in sync with the newest verified build, written
+    // atomically (tmp + rename). Otherwise the installed entry lags every downloaded build, and main() hands
+    // off to the newer versioned build at every start via a BLOCKING spawnSync — leaving the launcher alive
+    // as a second `minisoc2.mjs wait` process. The resident channel's duplicate-collapse then killed that
+    // launcher (the systemd Main PID), tearing the unit down and causing a restart flap (observed across the
+    // fleet on a release). With entry == latest the handoff never happens: one process per role, no flap.
+    // The body is already sha256- + ed25519-verified above, so the entry copy is as trustworthy as versions/.
+    try {
+      const entry = join(minisoc2Home(), 'minisoc2.mjs');
+      const tmp = `${entry}.tmp-${process.pid}`;
+      writeFileSync(tmp, body, { mode: 0o755 });
+      renameSync(tmp, entry); // atomic on the same filesystem; running processes keep their open copy
+    } catch { /* best effort — if it fails, the (older) handoff path still runs the verified build */ }
     // keep the three newest builds as fallbacks
     const all = localVersions();
     for (const old of all.slice(0, Math.max(0, all.length - 3))) {

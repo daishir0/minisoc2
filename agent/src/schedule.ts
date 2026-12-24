@@ -63,16 +63,17 @@ function readWaitState(): { pid: number; version: string } | null {
 }
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-// Ensure exactly one CURRENT-version `wait` is running. Called from each `run` (which runs the current
-// version after self-update). If the resident wait is missing or an old version, retire all waits and start
-// a fresh one from the dispatcher (its own startup kills any straggler). Self-heals the control channel
-// without a separate daemon — and cleans up the old-version `wait` left behind by a self-update.
-export function ensureWait(version: string): void {
+// Ensure a resident `wait` is running — but do NOT spawn a competitor when one is already alive, even if it
+// is an OLDER version. A resident wait (0.1.31+) upgrades itself (its self-update exits so its supervisor
+// restarts it into the newer build), so spawning a second "current" wait here only created a sibling that
+// raced the resident via killOtherWaits — the restart flap seen on fleet upgrades. We only start one when
+// none is alive (the genuine self-heal case: the channel is down). Called from each `run`.
+export function ensureWait(_version: string): void {
   const st = readWaitState();
-  if (st && st.version === version && alive(st.pid)) return; // current wait already resident
+  if (st && alive(st.pid)) return; // a wait is resident (any version); it self-upgrades — never race it
   const self = join(minisoc2Home(), 'minisoc2.mjs');
   if (!existsSync(self)) return;
-  killOtherWaits(); // retire stale / old-version control channels
+  killOtherWaits(); // no live resident per wait.json → retire any straggler, then start one
   try {
     const child = spawn(nodeBinary(), [self, 'wait'], { detached: true, stdio: 'ignore' });
     child.unref();
