@@ -25,7 +25,27 @@ const KIND: Record<string, { label: string; href: string }> = {
   scan: { label: 'スキャン', href: '/findings' },
   agent: { label: 'エージェント', href: '/hosts' },
   baseline: { label: '基準', href: '/changes' },
+  state: { label: '状態変化', href: '/changes' },
 };
+// Deep-link a notification to the FILTERED view behind it, not the bare section page. Every console page
+// takes the host as `?host=<uuid>`; the pages with an AlertFocus banner (processes/netconn/crypto/incidents
+// /changes) also take `&focus=<alertId>` to pin+highlight the exact alert. Host landing pages (stale/agent)
+// use the `/hosts/<uuid>` path. When the host id is missing/not a UUID (e.g. a not-yet-refreshed live item)
+// we fall back to the section root so the link is always valid.
+const isUuid = (s?: string | null): s is string => !!s && /^[0-9a-f-]{36}$/.test(s);
+const FOCUS_KINDS = new Set(['proc', 'netconn', 'crypto', 'incident', 'state']); // pages that render <AlertFocus>
+function hrefFor(t: Item): string {
+  const host = isUuid(t.hostId) ? t.hostId : null;
+  // stale/agent → the host's own page (path param, no query filter on /hosts).
+  if ((t.kind === 'stale' || t.kind === 'agent') && host) return `/hosts/${host}`;
+  const base = (KIND[t.kind] ?? { href: '/alerts' }).href;
+  if (!host) return base;
+  const qs = new URLSearchParams({ host });
+  // state lives on /changes; pin it there. baseline shares /changes but AlertFocus there targets state, so
+  // baseline gets host-only.
+  if (FOCUS_KINDS.has(t.kind) && /^\d{1,19}$/.test(t.id)) qs.set('focus', t.id);
+  return `${base}?${qs.toString()}`;
+}
 const sevCls = (s: string) => (s === 'critical' ? 'border-red-500' : s === 'high' ? 'border-orange-500' : 'border-amber-400');
 const sevIcon = (s: string) => (s === 'critical' ? '🔴' : s === 'high' ? '🟠' : '🟡');
 function rel(at: string | number): string {
@@ -82,7 +102,7 @@ export function NotificationCenter() {
   const Row = ({ t, onNav }: { t: Item; onNav?: () => void }) => {
     const k = KIND[t.kind] ?? { label: t.kind, href: '/alerts' };
     return (
-      <a href={k.href} onClick={onNav} className={`flex min-h-[44px] flex-col justify-center border-l-4 ${sevCls(t.severity)} px-3 py-2 hover:bg-bg`}>
+      <a href={hrefFor(t)} onClick={onNav} className={`flex min-h-[44px] flex-col justify-center border-l-4 ${sevCls(t.severity)} px-3 py-2 hover:bg-bg`}>
         <div className="flex items-center gap-2 text-[11px] text-muted">
           <span className="font-semibold text-fg">{sevIcon(t.severity)} {k.label}</span>
           {t.host && <span className="truncate"><Masked kind="host">{t.host}</Masked></span>}
@@ -127,7 +147,7 @@ export function NotificationCenter() {
           {toasts.map((t) => {
             const k = KIND[t.kind] ?? { label: t.kind, href: '/alerts' };
             return (
-              <a key={t._k} href={k.href} onClick={() => setToasts((p) => p.filter((x) => x._k !== t._k))} className={`pointer-events-auto block rounded-lg border-l-4 ${sevCls(t.severity)} bg-panel px-3 py-2 shadow-lg ring-1 ring-line`}>
+              <a key={t._k} href={hrefFor(t)} onClick={() => setToasts((p) => p.filter((x) => x._k !== t._k))} className={`pointer-events-auto block rounded-lg border-l-4 ${sevCls(t.severity)} bg-panel px-3 py-2 shadow-lg ring-1 ring-line`}>
                 <div className="flex items-center gap-2 text-xs"><span className="font-semibold">{sevIcon(t.severity)} {k.label}</span><span className="ml-auto text-muted">新しい検知</span></div>
                 <div className="mt-0.5 line-clamp-2 text-sm"><MaskFree>{t.title}</MaskFree></div>
               </a>
