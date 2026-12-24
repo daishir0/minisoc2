@@ -20,17 +20,26 @@ const CHECKIN_MIN = 30;
 // The control-channel (`wait`) is meant to be a single resident process. A self-update used to leave the
 // old-version `wait` running alongside the new one (wasted memory). These keep exactly one alive.
 
-// PIDs of OTHER `minisoc2.mjs wait` processes for THIS install (any version), excluding our own PID.
+// PIDs of OTHER `minisoc2.mjs wait` processes for THIS install (any version), excluding our own PID AND our
+// parent PID. Excluding the parent is CRUCIAL: when the entry dispatcher is older than a downloaded build
+// (self-update writes versions/ but never the entry file), `main()` hands off to the newer build with a
+// BLOCKING spawnSync — so the launcher parent is itself a `minisoc2.mjs wait` process sitting as this
+// service's Main PID. Without the ppid guard, the handed-off child would kill its own launcher; systemd then
+// sees Main PID exit, tears down the cgroup (killing the child too) and restarts — a ~continuous flap. The
+// parent launcher is not a competing resident channel, so sparing it is always correct; genuine old-version
+// duplicates are never our parent and are still collapsed.
 function otherWaitPids(): number[] {
   const r = spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' });
   if (r.status !== 0 || !r.stdout) return [];
   const home = minisoc2Home();
+  const self = process.pid;
+  const parent = process.ppid;
   const out: number[] = [];
   for (const line of r.stdout.split('\n')) {
     const m = line.trim().match(/^(\d+)\s+(.*)$/);
     if (!m) continue;
     const pid = Number(m[1]);
-    if (pid === process.pid) continue;
+    if (pid === self || pid === parent) continue;
     const args = m[2];
     // our agent's wait: references this install's home (dispatcher or a versioned copy) and ends in `wait`
     if (args.includes(home) && /minisoc2\.mjs"?\s+wait\b/.test(args)) out.push(pid);
