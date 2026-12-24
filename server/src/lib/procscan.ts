@@ -44,7 +44,6 @@ const procId = (exe: string | null, cmd: string) => ((exe && exe.trim()) ? exe.t
 
 export async function scanProcesses(): Promise<number> {
   let n = 0;
-  const today = new Date().toISOString().slice(0, 10);
   // Accepted findings ("今後は通知しない"): skip any whose dedupe stem is listed, so a known/benign process
   // (e.g. a legitimately long-running "deleted" binary) does not re-alert every day.
   const accepted = new Set((await q<{ suppress_key: string }>('SELECT suppress_key FROM proc_ack')).map((r) => r.suppress_key));
@@ -55,17 +54,23 @@ export async function scanProcesses(): Promise<number> {
      FROM host_proc hp JOIN l ON l.host_id=hp.host_id AND hp.scanned_at=l.m JOIN hosts h ON h.id=hp.host_id
      WHERE NOT h.disabled`);
   const classified = new Set<string>(); // host:pid already flagged, so parent→child does not double-alert
+  // dedupe_key is STABLE per finding (NO scan date) so a persistent process is one alert, not a new one each
+  // day. Every current finding's stem is collected (even accepted/suppressed ones); afterwards, open proc
+  // alerts for scanned hosts whose stem is no longer current are auto-resolved (process gone / condition
+  // cleared). Scoped to 'proc:%' so driftscan's 'drift:%' alerts are left untouched.
+  const currentKeys = new Set<string>();
   for (const p of latest) {
     const c = classify(p);
     if (!c) continue;
     classified.add(`${p.host_id}:${p.pid}`);
     const stem = `proc:${p.host_id}:${c.rule}:${procId(p.exe, p.cmd)}`;
+    currentKeys.add(stem);
     if (accepted.has(stem)) continue;
     await raiseAlert({
       kind: 'proc', severity: c.sev, hostId: p.host_id,
       title: `[${p.name}] ${c.label}：${p.cmd.split(' ')[0].slice(0, 60)}（pid ${p.pid}）`,
       detail: `ユーザー ${p.usr}｜pid ${p.pid}｜exe ${p.exe ?? '(不明)'}\ncmd: ${p.cmd.slice(0, 300)}`,
-      dedupeKey: `${stem}:${today}`,
+      dedupeKey: stem,
     });
     n++;
   }
@@ -78,12 +83,13 @@ export async function scanProcesses(): Promise<number> {
     if (!parent) continue;
     if (!WEBSVC.test(baseName(parent)) || !SHELLY.test(baseName(p))) continue;
     const stem = `proc:${p.host_id}:suspicious-parent:${procId(p.exe, p.cmd)}`;
+    currentKeys.add(stem);
     if (accepted.has(stem)) continue;
     await raiseAlert({
       kind: 'proc', severity: 'high', hostId: p.host_id,
       title: `[${p.name}] サーバが不審な子プロセスを起動：${baseName(parent)} → ${baseName(p)}（pid ${p.pid}）`,
       detail: `親 ${baseName(parent)}（pid ${parent.pid}）が ${baseName(p)} を起動。Webシェル/RCEの典型です。\n親cmd: ${parent.cmd.slice(0, 200)}\n子cmd: ${p.cmd.slice(0, 300)}｜ユーザー ${p.usr}`,
-      dedupeKey: `${stem}:${today}`,
+      dedupeKey: stem,
     });
     n++;
   }
@@ -97,12 +103,13 @@ export async function scanProcesses(): Promise<number> {
      WHERE NOT h.disabled GROUP BY hp.host_id, h.name, hp.pid HAVING count(*) >= 2 AND min(hp.cpu) >= 90`);
   for (const p of pegged) {
     const stem = `proc:${p.host_id}:cpu-pegged:${procId(p.exe, p.cmd)}`;
+    currentKeys.add(stem);
     if (accepted.has(stem)) continue;
     await raiseAlert({
       kind: 'proc', severity: 'medium', hostId: p.host_id,
       title: `[${p.name}] CPU張り付き（${Math.round(p.mn)}%以上が継続）：${p.cmd.split(' ')[0].slice(0, 50)}（pid ${p.pid}）`,
       detail: `ユーザー ${p.usr}｜pid ${p.pid}｜直近2スキャンとも CPU ≥90%。マイナー等の疑い。\ncmd: ${p.cmd.slice(0, 300)}`,
-      dedupeKey: `${stem}:${today}`,
+      dedupeKey: stem,
     });
     n++;
   }
@@ -126,14 +133,23 @@ export async function scanProcesses(): Promise<number> {
   for (const p of leaks) {
     const loMb = Math.round(Number(p.lo) / 1024), hiMb = Math.round(Number(p.hi) / 1024);
     const stem = `proc:${p.host_id}:mem-leak:${procId(p.exe, p.cmd)}`;
+    currentKeys.add(stem);
     if (accepted.has(stem)) continue;
     await raiseAlert({
       kind: 'proc', severity: 'low', hostId: p.host_id,
       title: `[${p.name}] メモリ右肩上がり（${loMb}→${hiMb}MB）：${p.cmd.split(' ')[0].slice(0, 50)}（pid ${p.pid}）`,
       detail: `ユーザー ${p.usr}｜pid ${p.pid}｜直近スキャンで RSS が単調増加（${loMb}MB→${hiMb}MB）。リーク/異常の疑い。\ncmd: ${p.cmd.slice(0, 300)}`,
-      dedupeKey: `${stem}:${today}`,
+      dedupeKey: stem,
     });
     n++;
+  }
+  // Reconcile: open proc alerts for a scanned host whose stem is no longer among the current findings are
+  // resolved (process exited, CPU/RSS back to normal, dropper gone). Scoped to 'proc:%' so driftscan's
+  // 'drift:%' alerts are untouched, and guarded on having scanned at least one host so a transient empty
+  // snapshot never mass-resolves.
+  const scannedHosts = [...new Set(latest.map((p) => p.host_id))];
+  if (scannedHosts.length) {
+    await q("UPDATE alerts SET status='resolved' WHERE kind='proc' AND status='open' AND dedupe_key LIKE 'proc:%' AND host_id = ANY($1) AND dedupe_key <> ALL($2)", [scannedHosts, [...currentKeys]]);
   }
   return n;
 }

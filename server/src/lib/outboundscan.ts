@@ -13,16 +13,17 @@ const CAT_LABEL: Record<string, string> = { c2: 'C2', malware: 'マルウェア'
 interface Row { host_id: string; name: string; raddr: string; rport: number; exe: string | null; cmd: string }
 
 export async function scanOutbound(): Promise<number> {
-  const today = new Date().toISOString().slice(0, 10);
   const rows = await q<Row>(
     `SELECT n.host_id, h.name, n.raddr, n.rport, n.exe, n.cmd
      FROM host_netconn n JOIN hosts h ON h.id=n.host_id WHERE NOT h.disabled`);
-  if (!rows.length) return 0;
+  if (!rows.length) return 0; // nothing scanned — do not reconcile (transient empty)
   const hits = await matchIps(rows.map((r) => r.raddr));
-  if (!hits.size) return 0;
   const trusted = (await getPolicy()).trustedIps ?? [];
   let n = 0;
-  const fired = new Set<string>();
+  // dedupe_key is STABLE per (host, dest) — NO scan date — so a persistent connection to a bad endpoint is
+  // one alert, not a new one each day. Every current hit's key is collected; afterwards, open netconn alerts
+  // for scanned hosts whose endpoint no longer matches a feed (connection gone, IoC expired) are resolved.
+  const currentKeys = new Set<string>();
   for (const r of rows) {
     const h = hits.get(r.raddr);
     if (!h?.length) continue;
@@ -31,10 +32,10 @@ export async function scanOutbound(): Promise<number> {
     const sev = SEV[cat] ?? 'high';
     const sources = [...new Set(h.map((x) => x.source))].join(', ');
     const proc = r.exe || r.cmd ? `（${r.cmd || r.exe}）` : '';
-    // Dedupe per (host, dest, day) — the process may churn but the dest is the signal.
-    const key = `netconn:${r.host_id}:${r.raddr}:${today}`;
-    if (fired.has(key)) continue;
-    fired.add(key);
+    // Dedupe per (host, dest) — the process may churn but the dest is the signal.
+    const key = `netconn:${r.host_id}:${r.raddr}`;
+    if (currentKeys.has(key)) continue;
+    currentKeys.add(key);
     await raiseAlert({
       kind: 'netconn', severity: sev, hostId: r.host_id,
       title: `[${r.name}] 不審な外部通信：${r.raddr}:${r.rport}${proc}（${CAT_LABEL[cat] ?? (cat || '悪性')}）`,
@@ -42,6 +43,11 @@ export async function scanOutbound(): Promise<number> {
       dedupeKey: key,
     });
     n++;
+  }
+  // Reconcile: a scanned host's open netconn alerts whose endpoint is no longer a current hit are resolved.
+  const scannedHosts = [...new Set(rows.map((r) => r.host_id))];
+  if (scannedHosts.length) {
+    await q("UPDATE alerts SET status='resolved' WHERE kind='netconn' AND status='open' AND host_id = ANY($1) AND dedupe_key <> ALL($2)", [scannedHosts, [...currentKeys]]);
   }
   return n;
 }

@@ -443,6 +443,14 @@ async function housekeeping() {
   // notified alert rows instead of letting them pile up in the generic alerts view. Non-file state alerts
   // (e.g. a new listening port) are left alone — they have no other home.
   await q("UPDATE alerts SET status='resolved' WHERE status='open' AND kind='state' AND notified_at IS NOT NULL AND title LIKE '%監視ファイル%'");
+  // Event-style alerts (a one-time log threat / correlated incident / host-state change) have no scan that
+  // re-asserts them and no reconcile to close them, so without an age-out they accumulate indefinitely and
+  // inflate the bell and badges. Resolve open ones older than 7 days — the raw evidence (logs, incidents,
+  // change log) remains on its own page; this only clears the notification surface of stale, handled events.
+  await q("UPDATE alerts SET status='resolved' WHERE status='open' AND kind IN ('log','incident','state') AND created_at < now() - interval '7 days'");
+  // Baseline alerts are created already-resolved (kind='baseline', status='resolved' in match.ts); clear any
+  // legacy open ones left from before that change so they stop showing as active.
+  await q("UPDATE alerts SET status='resolved' WHERE status='open' AND kind='baseline'");
   await q('DELETE FROM sessions WHERE expires_at < now()');
 }
 
