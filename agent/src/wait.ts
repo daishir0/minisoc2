@@ -112,7 +112,7 @@ export async function waitLoop(cfg: AgentConfig, version: string): Promise<void>
       send('procs', {
         scannedAt: new Date().toISOString(),
         sys: sys ? { memUsedKb: sys.memTotalKb - sys.memAvailableKb, memTotalKb: sys.memTotalKb, swapUsedKb: sys.swapTotalKb - sys.swapFreeKb, swapTotalKb: sys.swapTotalKb, ncpu: sys.ncpu } : null,
-        procs: procs.slice(0, 2000).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd.slice(0, 300), exe: p.exe ?? null, deleted: !!p.deleted })),
+        procs: procs.slice(0, 2000).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd.slice(0, 300), etime: p.etime, exe: p.exe ?? null, deleted: !!p.deleted })),
       });
     } catch { /* best effort */ }
   };

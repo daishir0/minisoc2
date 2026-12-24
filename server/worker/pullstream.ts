@@ -21,7 +21,7 @@ function parseFrame(block: string): LiveProcFrame | null {
   const pSec = block.split('@@M@@')[0].split('@@P@@')[1] ?? '';
   const mSec = (block.split('@@M@@')[1] ?? '').split('@@C@@')[0] ?? '';
   const cSec = ((block.split('@@C@@')[1] ?? '').split('@@E@@')[0] ?? '').trim();
-  const procs = parseProc(pSec).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd }));
+  const procs = parseProc(pSec).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd, etime: p.etime }));
   const mem: Record<string, number> = {};
   for (const line of mSec.split('\n')) { const m = line.match(/^(\w+):\s*(\d+)/); if (m) mem[m[1]] = Number(m[2]); }
   const ncpu = Number(cSec.split('\n')[0]) || 0;

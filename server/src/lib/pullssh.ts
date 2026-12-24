@@ -431,7 +431,7 @@ export type OnPullStep = (s: PullStep) => void;
 // inventory), this fetches just the current process list + memory, so it can run every few seconds while a
 // viewer is watching. ps is a live reading (not log-lagged), so pull hosts CAN be monitored near-live this
 // way. Read-only; nothing is written on the remote.
-export interface LiveProcFrame { scannedAt: string; sys: { memUsedKb: number; memTotalKb: number; swapUsedKb: number; swapTotalKb: number; ncpu: number } | null; procs: { pid: number; ppid: number; user: string; cpu: number; rss: number; cmd: string; exe?: string | null; deleted?: boolean }[] }
+export interface LiveProcFrame { scannedAt: string; sys: { memUsedKb: number; memTotalKb: number; swapUsedKb: number; swapTotalKb: number; ncpu: number } | null; procs: { pid: number; ppid: number; user: string; cpu: number; rss: number; cmd: string; etime?: string; exe?: string | null; deleted?: boolean }[] }
 export async function pullProcsLive(hostId: string): Promise<LiveProcFrame | null> {
   const t = await q1<PullTarget>('SELECT * FROM pull_targets WHERE host_id=$1', [hostId]);
   if (!t) return null;
@@ -441,7 +441,7 @@ export async function pullProcsLive(hostId: string): Promise<LiveProcFrame | nul
   const pSec = res.stdout.split('@@M@@')[0].split('@@P@@')[1] ?? '';
   const mSec = (res.stdout.split('@@M@@')[1] ?? '').split('@@C@@')[0] ?? '';
   const cSec = (res.stdout.split('@@C@@')[1] ?? '').trim();
-  const procs = parseProc(pSec).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd }));
+  const procs = parseProc(pSec).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd, etime: p.etime }));
   const mem: Record<string, number> = {};
   for (const line of mSec.split('\n')) { const m = line.match(/^(\w+):\s*(\d+)/); if (m) mem[m[1]] = Number(m[2]); }
   const ncpu = Number(cSec.split('\n')[0]) || 0;
@@ -490,7 +490,7 @@ export async function persistProcFrame(hostId: string, f: LiveProcFrame): Promis
     `INSERT INTO host_proc(host_id, scanned_at, pid, ppid, usr, cpu, rss_kb, vsz_kb, stat, etime, exe, deleted, cmd)
      SELECT $1, $2, * FROM unnest($3::int[], $4::int[], $5::text[], $6::real[], $7::bigint[], $8::bigint[], $9::text[], $10::text[], $11::text[], $12::bool[], $13::text[])
      ON CONFLICT (host_id, scanned_at, pid) DO NOTHING`,
-    [hostId, at, ps.map((p) => p.pid), ps.map((p) => p.ppid), ps.map((p) => p.user), ps.map((p) => p.cpu), ps.map((p) => p.rss), ps.map(() => 0), ps.map(() => ''), ps.map(() => ''), ps.map((p) => p.exe ?? null), ps.map((p) => p.deleted ?? false), ps.map((p) => p.cmd)],
+    [hostId, at, ps.map((p) => p.pid), ps.map((p) => p.ppid), ps.map((p) => p.user), ps.map((p) => p.cpu), ps.map((p) => p.rss), ps.map(() => 0), ps.map(() => ''), ps.map((p) => p.etime ?? ''), ps.map((p) => p.exe ?? null), ps.map((p) => p.deleted ?? false), ps.map((p) => p.cmd)],
   );
   if (f.sys) {
     const s = f.sys;
