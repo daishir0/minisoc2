@@ -29,7 +29,6 @@ interface Row { host_id: string; name: string; kind: string; vhost: string; cert
 const isEcP256 = (algo: string, bits: number) => /ec(dsa)?/i.test(algo) && bits === 256;
 
 export async function scanCrypto(): Promise<number> {
-  const today = new Date().toISOString().slice(0, 10);
   const warnDays = Math.max(1, (await getPolicy()).certExpiryDays || 7); // 失効まで何日以内で警告（設定可能）
   const rows = await q<Row>(
     `SELECT hc.host_id, h.name, hc.kind, hc.vhost, hc.cert_cn, hc.key_algo, hc.key_bits, hc.sig_algo, hc.not_after, hc.protocols, hc.cert_fp, hc.ca_cn, hc.ca_key_algo, hc.ca_key_bits
@@ -38,9 +37,15 @@ export async function scanCrypto(): Promise<number> {
   // Accepted findings ("今後は通知しない"): skip any finding whose dedupe stem is listed, so a known/accepted
   // issue (e.g. a legacy DSA host key) does not re-alert and re-mail every day.
   const accepted = new Set((await q<{ suppress_key: string }>('SELECT suppress_key FROM crypto_ack')).map((r) => r.suppress_key));
+  // dedupe_key is STABLE per issue (NO scan date) so a persistent problem is one alert, not a new one each
+  // day. Every current issue's key is collected; afterwards, open crypto alerts for scanned hosts whose key
+  // is no longer current are auto-resolved (cert renewed, cipher upgraded, protocol disabled …).
+  const currentKeys = new Set<string>();
   const fire = async (r: Row, key: string, rule: string, sev: 'critical' | 'high' | 'medium' | 'low', title: string, detail: string) => {
+    const dk = `crypto:${r.host_id}:${key}:${rule}`;
+    currentKeys.add(dk);
     if (accepted.has(`crypto:${r.host_id}:${key}:${rule}`)) return;
-    await raiseAlert({ kind: 'crypto', severity: sev, hostId: r.host_id, title: `[${r.name}] ${title}`, detail, dedupeKey: `crypto:${r.host_id}:${key}:${rule}:${today}` });
+    await raiseAlert({ kind: 'crypto', severity: sev, hostId: r.host_id, title: `[${r.name}] ${title}`, detail, dedupeKey: dk });
     n++;
   };
   // --- SSH host keys (per key) ---
@@ -71,6 +76,13 @@ export async function scanCrypto(): Promise<number> {
     }
     // --- per-vhost config: old TLS protocol enabled ---
     if (hasOldProto(r.protocols)) await fire(r, `vhost:${r.vhost}`, 'old-proto', 'high', `旧TLS有効：${r.vhost}`, `${r.vhost}：TLS1.0/1.1 が有効（POODLE/BEAST 余地）。SSLProtocol を TLS1.2+ に限定してください。`);
+  }
+  // Reconcile: a scanned host's open crypto alerts that are no longer a current issue (renewed cert, fixed
+  // cipher/protocol) are resolved. Guarded by having scanned at least one host's crypto data, so a transient
+  // empty scan never mass-resolves.
+  const hostIds = [...new Set(rows.map((r) => r.host_id))];
+  if (hostIds.length) {
+    await q("UPDATE alerts SET status='resolved' WHERE kind='crypto' AND status='open' AND host_id = ANY($1) AND dedupe_key <> ALL($2)", [hostIds, [...currentKeys]]);
   }
   return n;
 }
