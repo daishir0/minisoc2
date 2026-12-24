@@ -6,8 +6,10 @@ import { q } from './db';
 import { raiseAlert } from './alerts';
 
 const RECON_PATH = /^\/(tmp|dev\/shm|var\/tmp)\//;
-// Standard system executable locations: a deleted exe here is a package/library update (benign), not a threat.
-const SYSTEM_EXE = /^\/(usr\/|lib\/|lib64\/|bin\/|sbin\/|opt\/|snap\/|nix\/|boot\/)/;
+// World-writable / temp locations where a self-deleting dropper actually runs. A deleted exe ANYWHERE else
+// (system paths, app install dirs, node_modules, vendor, …) is a package/dependency/build update applied in
+// place — benign and by far the common case — so deleted-exe only alerts for an exe under one of these.
+const SUSPICIOUS_EXE = /^\/(tmp|dev\/shm|var\/tmp|run)\//;
 const REVERSE_SHELL = /\/dev\/tcp\/|\bbash\s+-i\b|\bsh\s+-i\b|\bnc\b[^|]*\s-e\b|0>&1|python[0-9.]*\s+-c\b[^\n]*socket/i;
 const MINER = /xmrig|minerd|cpuminer|cgminer|\bminero|stratum\+tcp|--donate-level|cryptonight|nicehash/i;
 // Unexpected parent→child: a server/DB process spawning a shell or download/network tool is a classic
@@ -29,8 +31,8 @@ function classify(p: Proc): { rule: string; label: string; sev: Sev } | null {
   // dropper that removed itself) is suspicious → alert (high). Unknown exe (e.g. unprivileged pull) is skipped.
   if (p.deleted) {
     const ex = (p.exe ?? '').trim();
-    if (!ex || SYSTEM_EXE.test(ex)) return null;
-    return { rule: 'deleted-exe', label: '削除済みバイナリが稼働中（非システム領域）', sev: 'high' };
+    if (!SUSPICIOUS_EXE.test(ex)) return null; // update/build in place (incl. node_modules, app dirs) — benign
+    return { rule: 'deleted-exe', label: '削除済みバイナリが稼働中（書込可能領域）', sev: 'high' };
   }
   return null;
 }
