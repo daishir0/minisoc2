@@ -43,6 +43,8 @@ export function NotificationCenter() {
   const [unread, setUnread] = useState(0);
   const router = useRouter();
   const refreshT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const openRef = useRef(open); openRef.current = open;
 
   useEffect(() => {
@@ -68,11 +70,19 @@ export function NotificationCenter() {
   }, [router]);
 
   const toggle = () => setOpen((o) => { const n = !o; if (n) setUnread(0); return n; });
+  // Keyboard/focus: Esc closes and returns focus to the bell; opening moves focus into the panel.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); btnRef.current?.focus(); } };
+    document.addEventListener('keydown', onKey);
+    panelRef.current?.focus();
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
 
   const Row = ({ t, onNav }: { t: Item; onNav?: () => void }) => {
     const k = KIND[t.kind] ?? { label: t.kind, href: '/alerts' };
     return (
-      <a href={k.href} onClick={onNav} className={`block border-l-4 ${sevCls(t.severity)} px-3 py-2 hover:bg-bg`}>
+      <a href={k.href} onClick={onNav} className={`flex min-h-[44px] flex-col justify-center border-l-4 ${sevCls(t.severity)} px-3 py-2 hover:bg-bg`}>
         <div className="flex items-center gap-2 text-[11px] text-muted">
           <span className="font-semibold text-fg">{sevIcon(t.severity)} {k.label}</span>
           {t.host && <span className="truncate"><Masked kind="host">{t.host}</Masked></span>}
@@ -86,23 +96,27 @@ export function NotificationCenter() {
   return (
     <>
       <div className="relative">
-        <button type="button" onClick={toggle} aria-label="通知" className="relative rounded p-1.5 text-muted hover:bg-bg hover:text-fg">
+        <button ref={btnRef} type="button" onClick={toggle} aria-label={unread > 0 ? `通知（未読 ${unread} 件）` : '通知'} aria-expanded={open} aria-haspopup="true" className="relative rounded p-1.5 text-muted hover:bg-bg hover:text-fg">
           <span className="text-lg leading-none">🔔</span>
           {unread > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-4 text-white">{unread}</span>}
         </button>
         {open && (
           <>
-            <button type="button" aria-hidden className="fixed inset-0 z-40 cursor-default" onClick={() => setOpen(false)} />
-            <div className="absolute right-0 z-50 mt-2 max-h-[70vh] w-80 max-w-[90vw] overflow-hidden rounded-lg border border-line bg-panel shadow-xl">
+            <button type="button" aria-hidden tabIndex={-1} className="fixed inset-0 z-40 cursor-default" onClick={() => setOpen(false)} />
+            {/* Mobile: a viewport-anchored panel (left/right gutters) so it can never overflow the screen,
+                regardless of where the bell sits in the header. sm+: the compact dropdown anchored to the bell. */}
+            <div ref={panelRef} tabIndex={-1} role="region" aria-label="通知履歴"
+              className="fixed inset-x-3 top-14 z-50 flex max-h-[calc(100vh-5rem)] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-xl outline-none sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:max-h-[70vh] sm:w-96">
               <div className="border-b border-line px-3 py-2">
-                <div className="text-sm font-semibold">通知履歴（直近7日）</div>
+                <div className="text-sm font-semibold">通知履歴 <span className="font-normal text-muted">（直近7日・{items.length}件）</span></div>
                 <div className="mt-0.5 text-[11px] text-muted">発生頻度を見て、<a href="/settings?tab=rules" className="text-accent">検知ルール</a>でメール通知の要否を判断できます。</div>
               </div>
-              <div className="max-h-[calc(70vh-3rem)] divide-y divide-line overflow-y-auto">
+              <div className="min-h-0 flex-1 divide-y divide-line overflow-y-auto overscroll-contain">
                 {items.length === 0 ? (
                   <p className="px-3 py-6 text-center text-sm text-muted">直近7日に通知はありません。</p>
                 ) : items.map((t) => <Row key={t._k ?? t.id} t={t} onNav={() => setOpen(false)} />)}
               </div>
+              <a href="/alerts" onClick={() => setOpen(false)} className="block border-t border-line px-3 py-2.5 text-center text-sm text-accent hover:bg-bg">すべての通知を見る →</a>
             </div>
           </>
         )}
