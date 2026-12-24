@@ -12,6 +12,7 @@ export async function GET() {
     `SELECT a.id, a.kind, a.severity, a.host_id, h.name AS host, a.title, a.created_at, a.dedupe_key
      FROM alerts a LEFT JOIN hosts h ON h.id=a.host_id
      WHERE a.created_at > now() - interval '7 days'
+       AND a.status <> 'resolved'
        AND a.kind <> 'vuln'
        AND (a.severity IN ('critical','high') OR a.kind IN (${TOAST_KINDS}))
      ORDER BY a.created_at DESC LIMIT 100`);
