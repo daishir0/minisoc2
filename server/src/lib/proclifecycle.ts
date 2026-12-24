@@ -21,8 +21,16 @@ export async function procLifecycle(): Promise<number> {
   for (const h of hosts) {
     const sMs = h.m.getTime();
     if (lastProcessed.get(h.host_id) === sMs) continue;
-    const procs = await q<{ pid: number; ppid: number; usr: string; cmd: string; etime: string }>(
+    // Record only processes that survived into a SECOND snapshot (≥~60s): a process present now but not in
+    // the previous snapshot is skipped this round (picked up next round if it persists). This drops the
+    // ephemeral churn — the sampler's own ps/head, short shell pipelines, momentary backends — so the
+    // history holds meaningful, lasting processes. Detection is unaffected (it uses the raw snapshots).
+    const scans = await q<{ scanned_at: Date }>('SELECT DISTINCT scanned_at FROM host_proc WHERE host_id=$1 ORDER BY scanned_at DESC LIMIT 2', [h.host_id]);
+    if (scans.length < 2) { lastProcessed.set(h.host_id, sMs); continue; } // need a prior snapshot to confirm persistence
+    const prev = new Set((await q<{ pid: number }>('SELECT pid FROM host_proc WHERE host_id=$1 AND scanned_at=$2', [h.host_id, scans[1].scanned_at])).map((r) => r.pid));
+    const all = await q<{ pid: number; ppid: number; usr: string; cmd: string; etime: string }>(
       'SELECT pid, ppid, usr, cmd, etime FROM host_proc WHERE host_id=$1 AND scanned_at=$2', [h.host_id, h.m]);
+    const procs = all.filter((p) => prev.has(p.pid));
     if (!procs.length) { lastProcessed.set(h.host_id, sMs); continue; }
     const sIso = h.m.toISOString();
     const started = procs.map((p) => {

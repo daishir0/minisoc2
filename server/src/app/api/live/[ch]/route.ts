@@ -41,5 +41,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ ch: stri
     return new Response('live channel unavailable', { status: 503 });
   }
   if (!upstream.ok || !upstream.body) return new Response('live channel unavailable', { status: 503 });
-  return new Response(upstream.body, { headers: SSE_HEADERS });
+  // Relay the upstream stream manually so a terminal socket error on either side (the worker restarting, or
+  // the browser disconnecting — both normal; EventSource reconnects) ends the stream quietly instead of
+  // surfacing as an UND_ERR_SOCKET in the app log.
+  const reader = upstream.body.getReader();
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) { controller.close(); return; }
+        controller.enqueue(value);
+      } catch { try { controller.close(); } catch { /* already closed */ } }
+    },
+    cancel() { try { void reader.cancel(); } catch { /* */ } try { ac.abort(); } catch { /* */ } },
+  });
+  return new Response(stream, { headers: SSE_HEADERS });
 }
