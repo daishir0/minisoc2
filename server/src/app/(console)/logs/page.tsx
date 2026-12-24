@@ -5,6 +5,7 @@ import { LogExplorer } from '@/components/LogExplorer';
 import { LogThreatPicker } from '@/components/LogThreatPicker';
 import { q } from '@/lib/db';
 import { HostSubTabs } from '@/components/HostSubTabs';
+import { AlertFocus } from '@/components/AlertFocus';
 import { rawIngestPaused } from '@/lib/logs';
 import { RULES } from '@/lib/rules';
 import { getPolicy } from '@/lib/settings';
@@ -47,6 +48,9 @@ export default async function LogsPage({ searchParams }: { searchParams: Promise
     <>
       <ExploreTabs />
       <div className="my-3"><HostSubTabs hosts={hosts} /></div>
+      {/* Deep-link from a notification/mail: pin the clicked log alert at the top (any age, ringed), the way
+          every other detection page does. Only when &focus= is present, so normal browsing stays uncluttered. */}
+      {sp.focus && <div className="mb-3"><AlertFocus hostId={hostOk} kinds={['log']} focus={sp.focus} label="この通知の事象（ログ脅威）" /></div>}
       {paused && (
         <div className="rounded-md border border-orange-400 bg-orange-50 px-4 py-3 text-sm text-orange-900 dark:bg-orange-950 dark:text-orange-100">
           ディスク使用率が上限（{policy.diskGuardPercent}%）を超えたため、生ログの保存を停止しています。ルール判定と集計は続けています。

@@ -129,34 +129,44 @@ function urgentWording(host: string, kind: string, rep?: { dedupe_key: string; t
 // to the affected host (every page supports ?host=). The old links went to /hosts/{id} (host overview)
 // or / (home), where the specific event did not show — so the reader had to hunt for it. Host-level health
 // (stale/disk/agent) legitimately belongs on the host page; feed is host-independent (settings).
-function urgentLink(kind: string, hostId: string | null, url: string, rep?: { id: string; dedupe_key: string; title: string }): string {
-  // ?host= focuses the page on the affected host; &focus=<alertId> rings the just-notified row (AlertFocus).
+// Relative in-app path (starts with '/') for an alert, filtered to the affected host and — on pages with an
+// AlertFocus banner — with &focus=<alertId> to ring the exact row. Shared by the e-mail deep-links
+// (urgentLink, which just prefixes the site URL) and the notification-centre bell (via /api/notifications)
+// so both land on the SAME screen. Needs the dedupe_key + title to route log(web)/state(file)/disk precisely.
+export function alertPath(kind: string, hostId: string | null, rep?: { id: string; dedupe_key: string; title: string }): string {
   const q = hostId ? `?host=${hostId}${rep ? `&focus=${rep.id}` : ''}` : '';
   switch (kind) {
     // The explorer opens on this host's per-source trend (last 7 days, set client-side) so the spike is
     // visible instead of being dwarfed by an older unrelated journal surge. A web-log alert also carries
     // &cat=web so only the web access/error logs show — the journal noise is filtered out entirely.
     case 'log': {
-      const web = !!rep && /web|access[_.]?log|error[_.]?log|_ssl_access|httpd|nginx|apache/i.test(rep.title);
-      return `${url}/logs${q}${web ? (q ? '&cat=web' : '?cat=web') : ''}`;
+      // Only a volume/threat alert about an actual web access/error log gets &cat=web. An auditd file-watch
+      // event (e.g. key "soc_httpd") must NOT — its title contains "httpd" but it is not a web log, and the
+      // web filter would hide it entirely. Gate on the dedupe stem so auditd_watch is excluded.
+      const web = !!rep && /web|access[_.]?log|error[_.]?log|_ssl_access|httpd|nginx|apache/i.test(rep.title)
+        && !/auditd/i.test(rep.dedupe_key);
+      return `/logs${q}${web ? (q ? '&cat=web' : '?cat=web') : ''}`;
     }
-    case 'proc': return `${url}/processes${q}`;
-    case 'netconn': return `${url}/netconn${q}`;
-    case 'incident': return `${url}/incidents${q}`;
-    case 'crypto': return `${url}/crypto${q}`;
+    case 'proc': return `/processes${q}`;
+    case 'netconn': return `/netconn${q}`;
+    case 'incident': return `/incidents${q}`;
+    case 'crypto': return `/crypto${q}`;
     // kind 'state' is both host-state changes (ports/users → /changes) and file-integrity changes
     // (file:* dedupe → /integrity). Route by the dedupe stem so each lands on the screen that shows it.
     case 'state': return rep && /^file/.test(rep.dedupe_key)
-      ? `${url}/integrity${q}`
-      : `${url}/changes${hostId ? `${q}&imp=1` : ''}`;
-    case 'baseline': case 'scan': return `${url}/integrity${q}`;
-    case 'feed': return `${url}/settings`;
+      ? `/integrity${q}`
+      : `/changes${hostId ? `${q}&imp=1` : ''}`;
+    case 'baseline': case 'scan': return `/integrity${q}`;
+    case 'feed': return `/settings`;
     // Per-host storage-pressure alert → the ストレージ page focused on this host; the server's raw-log guard
     // (disk:true/false, host-less) falls through to the default.
-    case 'disk': if (rep && /^diskusage:/.test(rep.dedupe_key) && hostId) return `${url}/storage${q}`; break;
+    case 'disk': if (rep && /^diskusage:/.test(rep.dedupe_key) && hostId) return `/storage${q}`; break;
     default: break;
   }
-  return hostId ? `${url}/hosts/${hostId}` : `${url}/`; // stale/disk(guard)/agent: host overview is correct
+  return hostId ? `/hosts/${hostId}` : `/`; // stale/disk(guard)/agent: host overview is correct
+}
+function urgentLink(kind: string, hostId: string | null, url: string, rep?: { id: string; dedupe_key: string; title: string }): string {
+  return `${url}${alertPath(kind, hostId, rep)}`;
 }
 const KIND_LABEL: Record<string, string> = { state: 'ホスト状態の変化', log: 'ログ脅威', stale: '報告停止', disk: 'ディスク逼迫', agent: 'エージェント異常', baseline: '基準線', feed: '脅威フィード', proc: '不審なプロセス', crypto: '暗号/証明書', netconn: '不審な通信先', incident: '相関インシデント', scan: '収集カバレッジ' };
 

@@ -1,5 +1,6 @@
 import { currentUser } from '@/lib/auth';
 import { q } from '@/lib/db';
+import { alertPath } from '@/lib/alerts';
 
 // Recent "notification-worthy" alerts for the notification centre's time-ordered history — the same set
 // that pops a live toast (raiseAlert's toastWorthy), so the operator can review how often each kind/rule
@@ -20,6 +21,9 @@ export async function GET() {
   const items = rows.map((r) => ({
     id: String(r.id), kind: r.kind, severity: r.severity, hostId: r.host_id, host: r.host,
     title: r.title, at: r.created_at, rule: r.kind === 'log' ? (r.dedupe_key.split(':')[1] ?? null) : null,
+    // Deep-link to the filtered screen where this event is actually visible (same routing as the e-mail
+    // links). Needs dedupe_key + title, which only the server has, so it is computed here, not in the bell.
+    href: alertPath(r.kind, r.host_id, { id: String(r.id), dedupe_key: r.dedupe_key, title: r.title }),
   }));
   return Response.json({ items });
 }

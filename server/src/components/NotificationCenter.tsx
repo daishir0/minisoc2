@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Masked, MaskFree } from '@/components/Mask';
 
-interface Item { id: string; kind: string; severity: string; hostId: string | null; host?: string | null; title: string; at: string | number; rule?: string | null; _k?: number }
+interface Item { id: string; kind: string; severity: string; hostId: string | null; host?: string | null; title: string; at: string | number; rule?: string | null; href?: string; _k?: number }
 
 const KIND: Record<string, { label: string; href: string }> = {
   kev: { label: 'KEV', href: '/findings' },
@@ -35,6 +35,10 @@ const KIND: Record<string, { label: string; href: string }> = {
 const isUuid = (s?: string | null): s is string => !!s && /^[0-9a-f-]{36}$/.test(s);
 const FOCUS_KINDS = new Set(['proc', 'netconn', 'crypto', 'incident', 'state']); // pages that render <AlertFocus>
 function hrefFor(t: Item): string {
+  // The API computes the precise path (log→web/journal, state→changes/integrity, …) from the dedupe_key it
+  // alone has; prefer it. The branch below is only the client fallback for a live-SSE item that has no href
+  // yet — it gets host+focus right, and the 4s refresh then replaces it with the precise server href.
+  if (t.href) return t.href;
   const host = isUuid(t.hostId) ? t.hostId : null;
   // stale/agent → the host's own page (path param, no query filter on /hosts).
   if ((t.kind === 'stale' || t.kind === 'agent') && host) return `/hosts/${host}`;
