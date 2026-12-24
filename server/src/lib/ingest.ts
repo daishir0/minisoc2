@@ -92,18 +92,23 @@ export async function enroll(token: string, hostname: string, platform: string, 
   });
 }
 
-function stateDiff(host: HostRow, next: HostState): { severity: 'critical' | 'high' | 'medium'; title: string; detail: string; key: string }[] {
+function stateDiff(host: HostRow, next: HostState): { severity: 'critical' | 'high' | 'medium' | 'low'; title: string; detail: string; key: string }[] {
   const prev = host.state as Partial<HostState>;
   if (!prev.ports) return [];
-  const out: { severity: 'critical' | 'high' | 'medium'; title: string; detail: string; key: string }[] = [];
+  const out: { severity: 'critical' | 'high' | 'medium' | 'low'; title: string; detail: string; key: string }[] = [];
   const pk = (p: { proto: string; addr: string; port: number }) => `${p.proto} ${p.addr}:${p.port}`;
+  const loopback = (addr: string) => addr === '127.0.0.1' || addr === '::1' || addr.startsWith('127.');
   const before = new Set(prev.ports.map(pk));
   const added = next.ports.filter((p) => !before.has(pk(p)) && !p.proto.startsWith('udp'));
   if (added.length) {
+    // A port reachable from the network (0.0.0.0 / ::) is the real signal → high. A new port bound only to
+    // loopback (127.0.0.1 / ::1) is NOT externally reachable — a local helper/daemon (incl. the console's own
+    // services on a self-monitored host), so it is low, not a mid-priority finding that inflates the badge.
     const exposed = added.some((p) => p.addr === '0.0.0.0' || p.addr === '::');
+    const loopbackOnly = added.every((p) => loopback(p.addr));
     out.push({
-      severity: exposed ? 'high' : 'medium',
-      title: `新しい待受ポート${exposed ? '（外部公開）' : ''}：${added.map((p) => p.port).join(', ')}`,
+      severity: exposed ? 'high' : loopbackOnly ? 'low' : 'medium',
+      title: `新しい待受ポート${exposed ? '（外部公開）' : loopbackOnly ? '（ローカルのみ）' : ''}：${added.map((p) => p.port).join(', ')}`,
       detail: added.map(pk).join('\n'),
       key: `ports:${added.map(pk).sort().join(',')}`,
     });

@@ -9,7 +9,9 @@ import { spawnSshSession, parseProc, persistProcFrame, type PullTarget, type Liv
 import { publish } from './live-hub';
 
 const SAMPLE_SEC = 60;         // continuous cadence (operator-chosen)
-const RECONNECT_MS = 10_000;   // backoff before re-dialing after a dropped session
+const RECONNECT_MS = 10_000;   // base backoff before re-dialing after a dropped session
+const RECONNECT_MAX_MS = 300_000; // cap the backoff (a persistently-unreachable host → re-dial at most every 5 min)
+const HEALTHY_MS = 120_000;    // a session that lasted this long was a normal recycle → reset the backoff to base
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[pullstream]', ...a);
 
 // The sample loop, fed to `sh -s` over the session's stdin (NOT `sh -c <arg>` — ssh space-joins remote
@@ -31,14 +33,14 @@ function parseFrame(block: string): LiveProcFrame | null {
   return { scannedAt: new Date().toISOString(), sys, procs };
 }
 
-interface Stream { child: ChildProcess | null; cleanup: () => void; stop: boolean; reconnect: ReturnType<typeof setTimeout> | null }
+interface Stream { child: ChildProcess | null; cleanup: () => void; stop: boolean; reconnect: ReturnType<typeof setTimeout> | null; backoff: number }
 const streams = new Map<string, Stream>();
 
 async function startStream(hostId: string): Promise<void> {
   if (streams.has(hostId)) return;
   const t = await q1<PullTarget>('SELECT * FROM pull_targets WHERE host_id=$1', [hostId]);
   if (!t) return;
-  const st: Stream = { child: null, cleanup: () => {}, stop: false, reconnect: null };
+  const st: Stream = { child: null, cleanup: () => {}, stop: false, reconnect: null, backoff: RECONNECT_MS };
   streams.set(hostId, st);
   const connect = () => {
     if (st.stop) return;
@@ -63,8 +65,13 @@ async function startStream(hostId: string): Promise<void> {
     const onEnd = (code?: number | null) => {
       cleanup();
       if (st.stop) return;
-      log(`session ${t.ssh_host} ended after ${Date.now() - t0}ms code=${code} stderr=${errBuf.trim().slice(0, 200) || '(none)'}`);
-      st.reconnect = setTimeout(connect, RECONNECT_MS); // backoff re-dial (new login only on a real drop)
+      const lived = Date.now() - t0;
+      // A session that ran a healthy span (the common case — e.g. a shared host recycling a long SSH session
+      // every ~30 min) resets the backoff so we re-dial promptly. Repeated near-immediate failures (host
+      // unreachable, auth broken) grow the delay up to the cap, so we never hammer a dead host every 10s.
+      st.backoff = lived >= HEALTHY_MS ? RECONNECT_MS : Math.min(st.backoff * 2, RECONNECT_MAX_MS);
+      log(`session ${t.ssh_host} ended after ${lived}ms code=${code} stderr=${errBuf.trim().slice(0, 200) || '(none)'}; re-dial in ${Math.round(st.backoff / 1000)}s`);
+      st.reconnect = setTimeout(connect, st.backoff); // backoff re-dial (new login only on a real drop)
     };
     child.on('close', (code) => onEnd(code));
     child.on('error', () => onEnd(-1));
