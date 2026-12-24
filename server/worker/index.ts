@@ -745,8 +745,9 @@ async function agentVersionDrift() {
     [String(policy.staleHours)],
   );
   let n = 0;
+  const current: string[] = []; // hosts that have caught up (at/above latest)
   for (const h of rows) {
-    if (!agentVersionBehind(h.agent_version, latest)) continue;
+    if (!agentVersionBehind(h.agent_version, latest)) { current.push(h.id); continue; }
     const raised = await raiseAlert({
       kind: 'agent', severity: 'medium', hostId: h.id,
       title: `[${h.name}] エージェントが旧版のままです：${h.agent_version}（最新 ${latest}）`,
@@ -755,6 +756,9 @@ async function agentVersionDrift() {
     });
     if (raised) n++;
   }
+  // Auto-resolve: a host that has caught up to the latest build clears ALL its open drift alerts (incl. ones
+  // raised for earlier `latest` versions), so the list reflects current state instead of piling up history.
+  if (current.length) await q("UPDATE alerts SET status='resolved' WHERE kind='agent' AND status='open' AND host_id = ANY($1)", [current]);
   if (n) log(`agentVersionDrift: ${n} hosts behind ${latest}`);
 }
 

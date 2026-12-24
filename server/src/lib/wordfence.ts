@@ -42,9 +42,12 @@ const SUCCESS_H = 24, FAIL_H = 6;
 export async function syncWordfence(): Promise<number> {
   const key = await integrationKey('wordfence');
   if (!key) return 0; // not configured: WordPress plugins/themes stay inventory-only (no feed, no failing-feed alert)
-  const run = await getSetting<{ at: number; ok: boolean }>('wordfence_run', { at: 0, ok: false });
+  const run = await getSetting<{ at: number; ok: boolean; s429?: boolean }>('wordfence_run', { at: 0, ok: false });
   const ageH = (Date.now() - (run.at || 0)) / 3600_000;
-  if (run.at && (run.ok ? ageH < SUCCESS_H : ageH < FAIL_H)) return 0; // throttled — do not hit the feed yet
+  // On a 429 (rate limit / daily quota) back off a full day like a success — the Wordfence free feed is a
+  // daily pull, so a 6h retry just re-trips the limit. Other failures keep the shorter FAIL_H retry.
+  const coolH = run.ok ? SUCCESS_H : (run.s429 ? SUCCESS_H : FAIL_H);
+  if (run.at && ageH < coolH) return 0; // throttled — do not hit the feed yet
   await setSetting('wordfence_run', { at: Date.now(), ok: false }); // record the attempt BEFORE fetching
   try {
     const ac = new AbortController();
@@ -105,8 +108,10 @@ export async function syncWordfence(): Promise<number> {
     await markFeed('wordfence', true, { count: rows.length });
     return rows.length;
   } catch (e) {
-    // leave wordfence_run.ok=false (attempt time already stored) → FAIL_H back-off, not a 10-min retry loop
-    await markFeed('wordfence', false, { error: e instanceof Error ? e.message : String(e) });
+    const msg = e instanceof Error ? e.message : String(e);
+    // Record whether this was a 429 so the throttle backs off a full day (not FAIL_H) before retrying.
+    await setSetting('wordfence_run', { at: Date.now(), ok: false, s429: /\b429\b/.test(msg) });
+    await markFeed('wordfence', false, { error: msg });
     throw e;
   }
 }

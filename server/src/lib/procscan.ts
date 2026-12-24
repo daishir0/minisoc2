@@ -6,6 +6,8 @@ import { q } from './db';
 import { raiseAlert } from './alerts';
 
 const RECON_PATH = /^\/(tmp|dev\/shm|var\/tmp)\//;
+// Standard system executable locations: a deleted exe here is a package/library update (benign), not a threat.
+const SYSTEM_EXE = /^\/(usr\/|lib\/|lib64\/|bin\/|sbin\/|opt\/|snap\/|nix\/|boot\/)/;
 const REVERSE_SHELL = /\/dev\/tcp\/|\bbash\s+-i\b|\bsh\s+-i\b|\bnc\b[^|]*\s-e\b|0>&1|python[0-9.]*\s+-c\b[^\n]*socket/i;
 const MINER = /xmrig|minerd|cpuminer|cgminer|\bminero|stratum\+tcp|--donate-level|cryptonight|nicehash/i;
 // Unexpected parent→child: a server/DB process spawning a shell or download/network tool is a classic
@@ -21,8 +23,15 @@ function classify(p: Proc): { rule: string; label: string; sev: Sev } | null {
   if (REVERSE_SHELL.test(p.cmd)) return { rule: 'reverse-shell', label: 'リバースシェルの疑い', sev: 'critical' };
   if (MINER.test(p.cmd) || MINER.test(p.exe ?? '')) return { rule: 'miner', label: '暗号通貨マイナーの疑い', sev: 'critical' };
   if (RECON_PATH.test(p.exe ?? '') || RECON_PATH.test(p.cmd.split(' ')[0] ?? '')) return { rule: 'exec-from-tmp', label: '一時ディレクトリから実行', sev: 'high' };
-  // Deleted exe is often just a binary updated without a restart (benign), so keep it medium / non-immediate.
-  if (p.deleted) return { rule: 'deleted-exe', label: '削除済みバイナリが稼働中', sev: 'medium' };
+  // Deleted exe: a running process whose executable file was unlinked. In a standard system path this is
+  // almost always a package/library update applied without a restart (benign) — the dominant, useless case,
+  // so we do NOT alert on it. Only a deleted exe running from a NON-system / world-writable location (a
+  // dropper that removed itself) is suspicious → alert (high). Unknown exe (e.g. unprivileged pull) is skipped.
+  if (p.deleted) {
+    const ex = (p.exe ?? '').trim();
+    if (!ex || SYSTEM_EXE.test(ex)) return null;
+    return { rule: 'deleted-exe', label: '削除済みバイナリが稼働中（非システム領域）', sev: 'high' };
+  }
   return null;
 }
 
