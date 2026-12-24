@@ -7,7 +7,14 @@ import { run } from './util.js';
 
 const MARK = '# minisoc2-agent';
 const CHECKIN_MARK = '# minisoc2-agent-checkin';
-const CHECKIN_MIN = 5; // lightweight check-in cadence (minutes) for on-demand collection
+// Lightweight check-in cadence (minutes) for on-demand collection. This is only a FALLBACK: when the
+// resident `wait` control channel is connected, an on-demand collection is pushed instantly over the socket,
+// and the hourly `run` refreshes all state regardless — so the cron check-in matters only while the channel
+// is down. Each cron invocation opens a PAM session (pam_systemd), which starts+stops the root user manager
+// (user@0.service) and writes ~28 journal lines; at a 5-minute cadence that was ~8k self-noise lines/day and
+// tripped the log-volume spike detector. A 30-minute fallback cuts that ~83% with no practical loss of
+// immediacy (the socket carries it in real time, the hourly run is the backstop).
+const CHECKIN_MIN = 30;
 
 // --- resident `wait` singleton -----------------------------------------------------------------------
 // The control-channel (`wait`) is meant to be a single resident process. A self-update used to leave the
@@ -118,11 +125,20 @@ export async function scheduleRemove(): Promise<void> {
   console.log('removed minisoc2-agent from crontab');
 }
 
-// Add the check-in cron if it is missing (self-heal, so hosts updated from an older build get it).
+// Add the check-in cron if it is missing, OR migrate an existing one whose cadence no longer matches the
+// current CHECKIN_MIN (self-heal). Called from every `run`, so a cadence change in a new build propagates to
+// already-installed hosts on their next hourly run — not only to fresh installs.
 export async function ensureCheckin(target: string): Promise<void> {
   const cur = await readCrontab();
-  if (cur.split('\n').some((l) => l.includes(CHECKIN_MARK))) return;
-  const kept = cur.split('\n').filter(Boolean);
+  const lines = cur.split('\n');
+  const existing = lines.find((l) => l.includes(CHECKIN_MARK));
+  if (existing) {
+    // Compare only the leading "*/N" cadence field; a differing node path / env prefix must not force a
+    // needless rewrite. If it already matches, leave the crontab untouched.
+    const m = existing.trim().match(/^\*\/(\d+)\s/);
+    if (m && Number(m[1]) === CHECKIN_MIN) return;
+  }
+  const kept = lines.filter((l) => l && !l.includes(CHECKIN_MARK));
   try {
     writeCrontab([...kept, checkinLine(target)].join('\n') + '\n');
   } catch {

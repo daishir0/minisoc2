@@ -1,7 +1,7 @@
 // Resident control channel: hold one outbound WebSocket to the server and act on pushed verbs
 // (collect / update) in near real time. This is a convenience layer over the cron schedule, which
-// stays in place as the reliable fallback — if the socket is down, hourly `run` and `*/5 checkin`
-// still work. The agent only ever RUNS ITSELF (read-only collection); it never executes anything the
+// stays in place as the reliable fallback — if the socket is down, the hourly `run` and the periodic
+// check-in still work. The agent only ever RUNS ITSELF (read-only collection); it never executes anything the
 // socket hands it, so the set of verbs is fixed and there is no remote-exec surface.
 import WebSocket from 'ws';
 import { spawn } from 'node:child_process';
