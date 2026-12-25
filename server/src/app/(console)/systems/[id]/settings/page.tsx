@@ -5,7 +5,7 @@ import { Card, ago } from '@/components/ui';
 import { q, q1 } from '@/lib/db';
 import { STACK_KEYS, detectStack } from '@/lib/systemmeta';
 import { projectNodes, nodeLabel } from '@/lib/projectnode';
-import { addExclude, removeExclude, unregisterSystem } from '../../../actions';
+import { addExclude, removeExclude, unregisterSystem, toggleSystemSplit } from '../../../actions';
 import { SystemForm } from '../../SystemForm';
 import { PendingButton } from '@/components/PendingButton';
 import { CopyBlock } from '@/components/CopyBlock';
@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic';
 export default async function SystemSettingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const s = await q1<{
-    id: number; host_id: string; host: string; root: string; name: string; ignored: boolean; origin: string; exposure: string; criticality: string;
+    id: number; host_id: string; host: string; root: string; name: string; ignored: boolean; origin: string; exposure: string; criticality: string; split: boolean;
     url: string; owner: string; stack: string; stack_version: string; note: string; first_seen: Date; last_seen: Date;
   }>('SELECT s.*, h.name AS host FROM systems s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1', [Number(id) || 0]);
   if (!s) notFound();
@@ -73,6 +73,17 @@ export default async function SystemSettingsPage({ params }: { params: Promise<{
                 <dt className="text-muted">最終確認</dt><dd>{ago(s.last_seen)}</dd>
               </dl>
             </Card>
+            {s.origin === 'manual' && s.root !== '__os__' && (
+              <Card title="サブプロジェクトに分割">
+                <p className="mb-2 text-xs text-muted">ON にすると、このプロジェクト配下の<b>各トップレベルのプロジェクト</b>（1つの親にまとめた複数プロジェクトや monorepo の各アプリ）を<b>個別の候補</b>として「未登録の候補」に出し、別々に登録・評価できます。OFF は従来どおり配下全体を1つのシステムとして評価します。登録済みサブプロジェクトの脆弱性は自動的にそちらへ割り当て直されます（二重計上なし）。</p>
+                <form action={toggleSystemSplit}>
+                  <input type="hidden" name="id" value={s.id} />
+                  <input type="hidden" name="split" value={s.split ? '0' : '1'} />
+                  <PendingButton className="btn-ghost" pendingText="適用中…">{s.split ? '分割を無効化（配下をまとめて評価）' : '分割を有効化（配下を個別に評価）'}</PendingButton>
+                </form>
+                {s.split && <p className="mt-2 text-xs text-emerald-600">✅ 分割 ON：次回の収集で配下の各プロジェクトが「未登録の候補」に出ます。</p>}
+              </Card>
+            )}
             {s.origin === 'manual' && s.root !== '__os__' && (
               <Card title="監視対象から外す">
                 <p className="mb-2 text-xs text-muted">登録を解除すると<b>評価の対象外</b>になり、未対応の脆弱性は次回の照合で解消扱いになります。設定（除外パスなど）は保持され、<b>未登録の候補</b>に戻ります（再登録で元に戻せます）。</p>

@@ -380,6 +380,26 @@ export async function pollPullNow(fd: FormData): Promise<void> {
   revalidatePath(`/hosts/${id}`);
 }
 
+// Toggle "split into sub-projects" on a registered system. When on, the next collection surfaces each
+// top-level project directory under it as its own candidate (未登録の候補) so it can be registered and
+// evaluated separately. Surfacing happens at ingest, so request a fresh collection; attribution only moves
+// once a sub-project is actually registered (the longest registered root wins).
+export async function toggleSystemSplit(fd: FormData): Promise<void> {
+  await requireUser();
+  const id = Number(fd.get('id'));
+  const on = fd.get('split') === '1';
+  if (!Number.isFinite(id)) return;
+  const r = await q<{ host_id: string; name: string; kind: string }>(
+    "UPDATE systems s SET split=$2 FROM hosts h WHERE s.id=$1 AND s.host_id=h.id AND s.origin='manual' AND s.root<>'__os__' RETURNING s.host_id, s.name, h.kind", [id, on]);
+  if (r[0]) {
+    if (r[0].kind !== 'pull') { await q('UPDATE hosts SET collect_requested=true WHERE id=$1', [r[0].host_id]); await q('SELECT pg_notify($1, $2)', ['agent_cmd', `${r[0].host_id}:collect`]); }
+    await opsEvent(`プロジェクト「${r[0].name}」のサブプロジェクト分割を${on ? '有効化' : '無効化'}`, r[0].host_id);
+    revalidatePath(`/systems/${id}`);
+    revalidatePath(`/systems/${id}/settings`);
+    revalidatePath('/findings');
+  }
+}
+
 // --- Admin two-factor (TOTP) ---
 export async function startTotp(fd?: FormData): Promise<void> {
   const u = await requireUser();

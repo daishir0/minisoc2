@@ -174,9 +174,23 @@ export async function ingestReport(host: HostRow, r: Report): Promise<{ packages
   for (const sv of services) if (sv.systemRoot) allSystems.add(sv.systemRoot);
   // directories holding a project marker (package.json, composer.json, go.mod ...) become candidate
   // projects too, so a lock-less app is still detected. The sentinel makes systemOf group to the root.
-  for (const d of Array.isArray(r.projectDirs) ? r.projectDirs : []) {
-    const root = systemOf(`${clean(d)}/package.json`, scanPaths, roots, pythonEnvs);
+  const projectDirs = (Array.isArray(r.projectDirs) ? r.projectDirs : []).map((d) => clean(d)).filter(Boolean);
+  for (const d of projectDirs) {
+    const root = systemOf(`${d}/package.json`, scanPaths, roots, pythonEnvs);
     if (root && root !== OS_SYSTEM) allSystems.add(root);
+  }
+  // Sub-project candidates inside a "split" system: surface each TOP-LEVEL project directory under a split
+  // registered system as its own candidate, so the operator can register + evaluate it separately. Adding an
+  // auto candidate does NOT change attribution (that follows `roots` = manual systems only); it just appears
+  // in 未登録の候補. Once registered, systemOf's longest-root match routes the sub-project's packages to it.
+  const splitRoots = (await q<{ root: string }>("SELECT root FROM systems WHERE host_id=$1 AND origin='manual' AND split", [host.id])).map((x) => x.root);
+  for (const s of splitRoots) {
+    const under = projectDirs.filter((d) => d.startsWith(s + '/'));
+    for (const d of under) {
+      if (under.some((o) => o !== d && d.startsWith(o + '/'))) continue;           // deeper than another candidate → collapse up
+      if (systemOf(`${d}/package.json`, scanPaths, roots, pythonEnvs) !== s) continue; // a deeper registered system already owns it
+      allSystems.add(d);                                                            // top-level project dir directly under the split system
+    }
   }
   const diffs = host.baseline_done ? stateDiff(host, r.state) : [];
 
