@@ -106,7 +106,7 @@ export const DATASETS: HostDataset[] = [
   {
     key: 'findings', label: '脆弱性（照合結果）', desc: 'SBOM をフィードと照合して判定した、このホストの脆弱性。',
     collector: 'サーバーが SBOM × 脆弱性フィードで照合', table: 'findings', hostCol: 'host_id', timeCol: 'last_seen', appliesTo: 'both',
-    linkHref: (id) => `/findings?host=${id}`,
+    linkHref: (id) => `/findings/list?host=${id}`,
   },
 ];
 

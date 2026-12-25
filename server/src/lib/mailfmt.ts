@@ -96,7 +96,7 @@ export function watchSection(alerts: WatchAlert[], publicUrl: string): string[] 
       out.push(`  ・${host}：${cve} ${state}${pk}`);
       // Land on this host's findings for exactly this CVE (all=1 bypasses the KEV/緊急-only default,
       // since watched CVEs are often 高 or below).
-      if (w.host_id) out.push(`      ▶ ${publicUrl}/findings?host=${w.host_id}&q=${cve}&all=1`);
+      if (w.host_id) out.push(`      ▶ ${publicUrl}/findings/list?host=${w.host_id}&q=${cve}&all=1`);
     }
   }
   return out;

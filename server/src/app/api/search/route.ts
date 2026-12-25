@@ -23,6 +23,6 @@ export async function GET(req: Request) {
     ...(/^cve-\d{4}-\d{4,}$/i.test(term) && !cves.some((c) => c.id === term.toUpperCase()) ? [{ type: 'CVE', label: term.toUpperCase(), sub: '外部の情報を照会', href: `/cve/${term.toUpperCase()}` }] : []),
     ...hosts.map((h) => ({ type: 'ホスト', label: h.name, sub: h.os_name, href: `/hosts/${h.id}` })),
     ...systems.map((s) => ({ type: 'システム', label: s.name, sub: s.host, href: `/systems/${s.id}` })),
-    ...pkgs.map((p) => ({ type: 'パッケージ', label: p.name, sub: `${p.ecosystem}・${p.hosts}`, href: `/findings?all=1&q=${encodeURIComponent(p.name)}` })),
+    ...pkgs.map((p) => ({ type: 'パッケージ', label: p.name, sub: `${p.ecosystem}・${p.hosts}`, href: `/findings/list?all=1&q=${encodeURIComponent(p.name)}` })),
   ]);
 }

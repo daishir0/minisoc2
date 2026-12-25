@@ -42,7 +42,7 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
   // (not 高), ログ = last 24h, etc. Process/crypto/health signals are inside the アラート tile (IMPORTANT_ALERT).
   const tc = await hostThreatCounts(h.id);
   const threatTiles: { label: string; n: number; href: string }[] = [
-    { label: '脆弱性（KEV・緊急）', n: tc.vuln, href: `/findings?host=${h.id}` },
+    { label: '脆弱性（KEV・緊急）', n: tc.vuln, href: `/findings/list?host=${h.id}` },
     { label: 'ログ異常（24時間）', n: tc.logThreat, href: `/logs?host=${h.id}` },
     { label: '不審な通信先', n: tc.netconn, href: `/netconn?host=${h.id}` },
     { label: '相関インシデント', n: tc.incident, href: `/incidents?host=${h.id}` },

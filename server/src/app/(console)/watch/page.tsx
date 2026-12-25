@@ -65,7 +65,7 @@ export default async function WatchPage({ searchParams }: { searchParams: Promis
                     <td>{r.severity && r.severity !== 'unknown' ? <Sev s={r.severity} /> : <span className="text-xs text-muted">—</span>}</td>
                     <td className="max-w-sm"><span className="line-clamp-1 text-xs text-muted" title={sm}>{sm || '（概要情報なし）'}</span></td>
                     <td className={`whitespace-nowrap text-sm ${stateCls}`}>{state}{open > 0 && <> ({open})</>}</td>
-                    <td className="text-xs">{open > 0 ? <Link className="text-accent" href={`/findings?q=${r.cve}&all=1`}>{r.hosts}</Link> : <span className="text-muted">—</span>}</td>
+                    <td className="text-xs">{open > 0 ? <Link className="text-accent" href={`/findings/list?q=${r.cve}&all=1`}>{r.hosts}</Link> : <span className="text-muted">—</span>}</td>
                     <td className="whitespace-nowrap text-xs text-muted">{ago(r.created_at)}</td>
                     <td className="whitespace-nowrap">
                       <div className="flex gap-2 text-xs">

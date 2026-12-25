@@ -229,7 +229,7 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
       const host = hostOf(a); const cve = cveOf(a.title); const st = watchState(a.dedupe_key);
       const key = `${host}|${cve}|${st}`; if (seen.has(key)) continue; seen.add(key);
       const g = byHost.get(host) ?? { host_id: a.host_id as string, lines: [], hasFind: false };
-      g.lines.push(`  ・${cve} ${st}　▶ ${url}/findings?host=${a.host_id}&q=${cve}&all=1`);
+      g.lines.push(`  ・${cve} ${st}　▶ ${url}/findings/list?host=${a.host_id}&q=${cve}&all=1`);
       if (st === '検出' || st.startsWith('影響あり')) g.hasFind = true;
       byHost.set(host, g);
     }
@@ -291,7 +291,7 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
           const qv = isRt ? (g.pkgs?.[0] ?? g.pkg) : g.vuln_id;
           const epss = g.epss != null ? ` EPSS ${Math.round(g.epss * 100)}%` : '';
           lines.push(`  ・${g.kev ? 'KEV' : '緊急'} ${label}（${pkgs}）${epss}`);
-          lines.push(`     ▶ ${url}/findings?host=${host_id}&q=${encodeURIComponent(qv)}&all=1`);
+          lines.push(`     ▶ ${url}/findings/list?host=${host_id}&q=${encodeURIComponent(qv)}&all=1`);
         }
         if (groups.length > PER_HOST) lines.push(`  …ほか ${groups.length - PER_HOST}件`);
       }

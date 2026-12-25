@@ -563,7 +563,7 @@ export async function suppressFinding(fd: FormData): Promise<void> {
     const r = await q<{ vuln_id: string; pkg: string; host_id: string }>("UPDATE findings SET status='suppressed', suppress_reason=$2, suppress_note=$3, suppressed_at=now() WHERE id=$1 RETURNING vuln_id, pkg, host_id", [id, reason, String(fd.get('note') ?? '').slice(0, 1000)]);
     if (r[0]) await opsEvent(`${r[0].vuln_id}（${r[0].pkg}）を「影響なし」と判断（${reason}）`, r[0].host_id);
   }
-  revalidatePath('/findings');
+  revalidatePath('/findings'); revalidatePath('/findings/list');
   const back = String(fd.get('back') ?? '');
   if (/^\/[A-Za-z0-9/_-]+$/.test(back)) revalidatePath(back);
 }
@@ -591,7 +591,7 @@ export async function suppressSelected(ids: string[], reason: string, note: stri
     await q('UPDATE hosts SET needs_match=true WHERE id=$1', [host]); // re-match drops the system from these findings
     await opsEvent(`${rows.length}件を「影響なし」と判断（${reason}・${systemRoot.replace(/^.*\//, '') || systemRoot}）`, host);
   }
-  revalidatePath('/findings');
+  revalidatePath('/findings'); revalidatePath('/findings/list');
   if (/^\/[A-Za-z0-9/_-]+$/.test(back)) revalidatePath(back);
   return { n: rows.length };
 }
@@ -615,7 +615,7 @@ export async function suppressCveSystems(hostId: string, vulnId: string, ecosyst
   await q('UPDATE hosts SET needs_match=true WHERE id=$1', [hostId]);
   await opsEvent(`${vulnId}（${pkg}）を ${roots.length} プロジェクトで「影響なし」と判断（${reason}）`, hostId);
   revalidatePath(`/cve/${vulnId}`);
-  revalidatePath('/findings'); revalidatePath('/hosts');
+  revalidatePath('/findings'); revalidatePath('/findings/list'); revalidatePath('/hosts');
   return { n: roots.length };
 }
 

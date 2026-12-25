@@ -68,7 +68,7 @@ export default async function SystemSettingsPage({ params }: { params: Promise<{
                   </dd>
                 </>}
                 <dt className="text-muted">パッケージ</dt><dd>{eco.map((e) => `${e.ecosystem} ${e.n}`).join(' / ') || '0'}</dd>
-                <dt className="text-muted">未対応の脆弱性</dt><dd><Link className="text-accent" href={`/findings?host=${s.host_id}&system=${encodeURIComponent(s.root)}`}>{total?.n ?? 0}件</Link></dd>
+                <dt className="text-muted">未対応の脆弱性</dt><dd><Link className="text-accent" href={`/findings/list?host=${s.host_id}&system=${encodeURIComponent(s.root)}`}>{total?.n ?? 0}件</Link></dd>
                 <dt className="text-muted">検出</dt><dd>{s.origin === 'manual' ? '手動登録' : '自動検出'}・初回 {ago(s.first_seen)}</dd>
                 <dt className="text-muted">最終確認</dt><dd>{ago(s.last_seen)}</dd>
               </dl>

@@ -10,7 +10,7 @@ export async function AssetTabs() {
   const c = await navCounts();
   return (
     <SubTabs tabs={[
-      { href: '/hosts', label: 'ホスト' },
+      { href: '/hosts', label: 'ホスト', badge: c.staleHosts, tone: 'amber' },
       { href: '/processes', label: 'プロセス' },
       { href: '/storage', label: 'ストレージ', badge: c.diskRed, tone: 'red' },
       { href: '/crypto', label: '暗号/鍵', badge: c.cryptoIssues, tone: 'amber' },

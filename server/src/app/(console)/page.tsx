@@ -62,7 +62,7 @@ export default async function Home() {
   const steps = [
     { done: mail.enabled, label: 'メール通知を設定する', href: '/settings' },
     { done: Number(t.hosts) > 0, label: '最初のホストを追加する', href: '/enroll' },
-    { done: Number(t.exposed) > 0, label: '外部に公開しているシステムの「公開区分」を設定する', href: '/hosts' },
+    { done: Number(t.exposed) > 0, label: '外部に公開しているシステムの「公開区分」を設定する', href: '/findings' },
   ];
   const showOnboarding = !onboarding.dismissed && steps.some((s) => !s.done);
   const nKev = Number(t.kev), nCrit = Number(t.critical), nStale = Number(t.stale);
@@ -89,7 +89,7 @@ export default async function Home() {
       )}
 
       {(tasks.length > 0 || det.length > 0) && (
-        <Card title="今日やる（優先度順：KEV → 公開露出 → 緊急）" right={<Link href="/findings" className="text-xs text-accent">未対応の脆弱性をすべて見る</Link>}>
+        <Card title="今日やる（優先度順：KEV → 公開露出 → 緊急）" right={<Link href="/findings/list" className="text-xs text-accent">未対応の脆弱性をすべて見る</Link>}>
           <ul className="divide-y divide-line">
             {det.map((d) => (
               <li key={d.id} className="py-2 text-sm"><Link href="/alerts" className="block"><span className="mr-1">⚠</span><MaskFree>{d.title}</MaskFree></Link></li>
@@ -106,7 +106,7 @@ export default async function Home() {
                 </Link>
               </li>
             ))}
-            {tasks.length > 3 && <li className="py-2 text-sm"><Link href="/findings" className="text-accent">ほか {tasks.length - 3}件の対応（未対応の脆弱性）→</Link></li>}
+            {tasks.length > 3 && <li className="py-2 text-sm"><Link href="/findings/list" className="text-accent">ほか {tasks.length - 3}件の対応（未対応の脆弱性）→</Link></li>}
           </ul>
           <p className="mt-2 text-xs text-muted">各行をタップすると、その対象のページ（CVEを選んで Claude Code 用プロンプトを生成）へ移動します。</p>
         </Card>
@@ -129,11 +129,11 @@ export default async function Home() {
           {/* One tile: 対応可能（パッチあり）を主役に、パッチ未提供を補足で併記。各行から該当フィルタへ。 */}
           <div className="rounded-lg border border-line bg-panel p-4">
             <div className="text-xs text-muted">脆弱性（KEV・{SEV_LABEL[policy.screenLevel]}以上）</div>
-            <Link href="/findings?fix=has" className="mt-1 flex items-baseline gap-2">
+            <Link href="/findings/list?fix=has" className="mt-1 flex items-baseline gap-2">
               <span className={`text-2xl font-semibold ${nFix ? 'text-red-600' : 'text-muted'}`}>{nFix || '—'}</span>
               <span className="text-xs text-muted">対応可能（パッチあり）</span>
             </Link>
-            <Link href="/findings?fix=none" className="mt-1 flex items-baseline gap-1 text-xs">
+            <Link href="/findings/list?fix=none" className="mt-1 flex items-baseline gap-1 text-xs">
               <span className={`font-semibold ${nNoFix ? 'text-amber-600' : 'text-muted'}`}>＋{nNoFix}</span>
               <span className="text-muted">パッチ未提供（監視のみ）</span>
             </Link>

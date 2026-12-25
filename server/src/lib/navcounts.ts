@@ -25,6 +25,9 @@ export interface NavCounts {
   // Note this intentionally re-counts items that also appear in the アラート badge (netconn/incident/critical
   // logs are inside detectAlerts too) — the badge mirrors the displayed sub-tab totals, not a de-duped set.
   threatTotal: number;
+  // Top-level 資産 badge = the SUM of the 資産 sub-tab badges that carry one: ホスト (stopped reporting) +
+  // ストレージ (disk pressure) + 暗号/鍵. プロセス/SBOM have no badge. Same mirroring principle as threatTotal.
+  assetTotal: number;
 }
 
 // Same metrics as navCounts, scoped to one host — so the per-host overview tiles use the EXACT definitions
@@ -66,5 +69,7 @@ export async function navCounts(): Promise<NavCounts> {
     cryptoIssues: Number(r?.c ?? 0), diskRed: Number(r?.dr ?? 0), netconn, incident,
     // Mirror ExploreTabs: the badges shown there are vuln・logThreat・netconn・incident・detectAlerts・fileChange.
     threatTotal: vuln + logThreat + netconn + incident + detectAlerts + fileChange,
+    // Mirror AssetTabs badged sub-tabs: ホスト(staleHosts) + ストレージ(diskRed) + 暗号/鍵(cryptoIssues).
+    assetTotal: Number(r?.s ?? 0) + Number(r?.dr ?? 0) + Number(r?.c ?? 0),
   };
 }
