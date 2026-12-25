@@ -5,8 +5,28 @@ import { q } from '@/lib/db';
 // stacked memory by the top processes + "other"), and each top PID's CPU/RSS series — all from host_proc.
 export async function GET(req: Request) {
   if (!(await currentUser())) return Response.json({ error: 'unauthorized' }, { status: 401 });
-  const host = new URL(req.url).searchParams.get('host') ?? '';
+  const sp = new URL(req.url).searchParams;
+  const host = sp.get('host') ?? '';
   if (!/^[0-9a-f-]{36}$/.test(host)) return Response.json({ error: 'bad host' }, { status: 400 });
+
+  // On-demand CPU/RSS trend for one PID across the recent detail window (used by the ps-inventory row
+  // expander, so any process — not just the top few — can show its own short trend).
+  const pidParam = sp.get('pid');
+  if (pidParam != null && /^\d+$/.test(pidParam)) {
+    const pid = Number(pidParam);
+    const times = await q<{ t: Date }>('SELECT DISTINCT scanned_at t FROM host_proc WHERE host_id=$1 ORDER BY scanned_at DESC LIMIT 48', [host]);
+    const scanTs = times.map((r) => r.t).reverse();
+    if (!scanTs.length) return Response.json({ scans: [], cpu: [], rss: [], name: '' });
+    const idx = new Map(scanTs.map((t, i) => [+t, i]));
+    const fmtL = (d: Date) => { const p = (n: number) => String(n).padStart(2, '0'); const x = new Date(d); return `${p(x.getMonth() + 1)}-${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())}`; };
+    const cpu = scanTs.map(() => 0); const rss = scanTs.map(() => 0); let name = '';
+    for (const r of await q<{ scanned_at: Date; cpu: number; rss_kb: string; cmd: string }>(
+      'SELECT scanned_at, cpu, rss_kb, cmd FROM host_proc WHERE host_id=$1 AND pid=$2 AND scanned_at = ANY($3::timestamptz[])', [host, pid, scanTs])) {
+      const i = idx.get(+r.scanned_at); if (i == null) continue;
+      cpu[i] = Math.round(Number(r.cpu) * 10) / 10; rss[i] = Math.round(Number(r.rss_kb) / 1024); if (r.cmd) name = r.cmd;
+    }
+    return Response.json({ scans: scanTs.map(fmtL), cpu, rss, name });
+  }
 
   const scanRows = await q<{ s: string }>(
     `SELECT DISTINCT to_char(scanned_at,'MM-DD HH24:MI') s, scanned_at FROM host_proc WHERE host_id=$1 ORDER BY scanned_at DESC LIMIT 12`, [host]);

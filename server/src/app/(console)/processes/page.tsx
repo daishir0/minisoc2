@@ -5,6 +5,8 @@ import { Card, ago } from '@/components/ui';
 import { Masked, MaskFree } from '@/components/Mask';
 import { AlertFocus } from '@/components/AlertFocus';
 import { ProcessDashboard } from '@/components/ProcessDashboard';
+import { ProcPeaks } from '@/components/ProcPeaks';
+import { NoticeTabs } from '@/components/NoticeTabs';
 import { PromptPicker, type PickRow } from '@/components/PromptPicker';
 import { q } from '@/lib/db';
 import { suppressProcAlert, unsuppressProc } from '../actions';
@@ -49,27 +51,41 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
      ORDER BY (SELECT count(*) FROM alerts a WHERE a.host_id=h.id AND a.kind='proc' AND a.status='open') DESC, h.name`);
   const fmtRss = (kb: number) => { const mb = Math.round(kb / 1024); return mb >= 1024 ? (mb / 1024).toFixed(1) + 'GB' : mb + 'MB'; };
   const fmtDur = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); if (s < 90) return `${s}秒`; const m = Math.round(s / 60); if (m < 90) return `${m}分`; const h = Math.round(m / 60); return h < 48 ? `${h}時間` : `${Math.round(h / 24)}日`; };
-  // Process lifecycle history for the selected host (started/ended records derived from the snapshots).
-  const lifecycle = hostOk ? await q<{ pid: number; usr: string; cmd: string; started_at: Date; ended_at: Date | null }>(
-    'SELECT pid, usr, cmd, started_at, ended_at FROM host_proc_event WHERE host_id=$1 ORDER BY GREATEST(started_at, COALESCE(ended_at, started_at)) DESC LIMIT 80', [hostOk]) : [];
+  // Process lifecycle for the selected host. The raw table is dominated by ephemeral noise (kernel threads,
+  // per-connection DB backends, short-lived pollers), so we show only NOTABLE processes: not a kernel thread
+  // / known ephemeral, and that lived ≥ 2 minutes. Split into "currently running" (longest uptime first) and
+  // "recently ended" (most recent first) so the record is actually readable. Generic/portable.
+  const NOTABLE_EVT = `cmd NOT LIKE '[%'
+      AND cmd NOT LIKE 'systemd-userwork%'
+      AND cmd NOT LIKE 'postgres: % idle%' AND cmd NOT LIKE 'postgres: % authentication%' AND cmd NOT LIKE 'postgres: % startup%'
+      AND COALESCE(ended_at, now()) - started_at >= interval '2 minutes'`;
+  type LifeRow = { pid: number; usr: string; cmd: string; started_at: Date; ended_at: Date | null };
+  const lifeRunning = hostOk ? await q<LifeRow>(
+    `SELECT pid, usr, cmd, started_at, ended_at FROM host_proc_event WHERE host_id=$1 AND ended_at IS NULL AND ${NOTABLE_EVT} ORDER BY started_at ASC LIMIT 20`, [hostOk]) : [];
+  const lifeEnded = hostOk ? await q<LifeRow>(
+    `SELECT pid, usr, cmd, started_at, ended_at FROM host_proc_event WHERE host_id=$1 AND ended_at IS NOT NULL AND ${NOTABLE_EVT} ORDER BY ended_at DESC LIMIT 20`, [hostOk]) : [];
+  const lifeTotal = hostOk ? Number((await q<{ n: string }>('SELECT count(*) n FROM host_proc_event WHERE host_id=$1', [hostOk]))[0]?.n ?? 0) : 0;
+  // 要確認（open process alerts, excluding the drift rows which have their own tab) for the 注意 card.
+  const review = hostOk ? await q<{ id: string; severity: string; title: string }>(
+    `SELECT id::text, severity, title FROM alerts WHERE host_id=$1 AND kind='proc' AND status='open' AND dedupe_key NOT LIKE 'drift:%' ORDER BY created_at DESC LIMIT 50`, [hostOk]) : [];
 
   return (
     <>
       <AssetTabs />
       <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
       <AlertFocus hostId={hostOk} kinds={['proc']} focus={sp.focus} onSuppress={suppressProcAlert} />
-      {drift.length > 0 && (
+      {!hostOk && drift.length > 0 && (
         <Card title="初見バイナリ（実行ドリフト）">
-          <p className="mb-3 text-xs text-muted">このホストで過去に実行されたことのない実行ファイルです（ベースライン比較）。ドロッパ・マイナー・改ざんの可能性。対象をチェックしてREAD-ONLY調査プロンプトを生成できます。</p>
+          <p className="mb-3 text-xs text-muted">過去に実行されたことのない実行ファイルです（ベースライン比較）。ドロッパ・マイナー・改ざんの可能性。対象をチェックしてREAD-ONLY調査プロンプトを生成できます。</p>
           <PromptPicker kind="drift" rows={drift} />
         </Card>
       )}
-      <Card title="プロセス監視">
+      <Card title={hostOk ? '状態・プロセス一覧' : 'プロセス監視'}>
         {hosts.length === 0
           ? <p className="text-sm text-muted">プロセスのスナップショットはまだありません（エージェントの次回収集で表示されます）。</p>
           : hostOk
           ? (<>
-              <p className="mb-3 text-xs text-muted">各ホストの ps を定期取得し、メモリ・CPUの推移を同一PID単位で追跡。怪しいプロセス（一時ディレクトリ実行・削除済みexe・リバースシェル・マイナー・CPU張り付き・メモリリーク）は「脅威」にも上がります。</p>
+              <p className="mb-3 text-xs text-muted">直近スキャンの状態と全プロセス一覧です。<b>行をクリック</b>するとそのプロセスの直近トレンドを開けます。ライブ監視で数秒ごとの変化も追えます。長期の推移や重い時間の原因は下の「負荷のふりかえり」で確認できます。</p>
               <ProcessDashboard hosts={hosts} host={hostOk} />
             </>)
           : (<>
@@ -95,33 +111,65 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
             </>)}
       </Card>
 
-      {hostOk && lifecycle.length > 0 && (
-        <Card title="プロセス・ライフサイクル（起動/終了の記録）">
-          <p className="mb-3 text-xs text-muted">連続サンプリングから導出した、このホストでのプロセスの起動・終了の記録です（起動時刻は etime から逆算するため、監視開始前から動いているものも正確）。いつ何が起動/終了したかを後から追えます。</p>
-          <div className="overflow-x-auto">
-            <table className="tbl text-xs">
-              <thead><tr className="text-left"><th>状態</th><th>プロセス（pid）</th><th>ユーザー</th><th>起動</th><th>終了 / 経過</th></tr></thead>
-              <tbody>
-                {lifecycle.map((e, i) => {
-                  const running = !e.ended_at;
-                  const dur = fmtDur((running ? Date.now() : new Date(e.ended_at!).getTime()) - new Date(e.started_at).getTime());
-                  return (
-                    <tr key={i} className={running ? '' : 'text-muted'}>
-                      <td className="whitespace-nowrap">{running ? <span className="font-semibold text-green-600">稼働中</span> : '終了'}</td>
-                      <td className="max-w-[360px] truncate font-mono" title={e.cmd}><MaskFree>{e.cmd}</MaskFree> <span className="text-muted">{e.pid}</span></td>
-                      <td className="whitespace-nowrap">{e.usr}</td>
-                      <td className="whitespace-nowrap">{new Date(e.started_at).toLocaleString('ja-JP')}</td>
-                      <td className="whitespace-nowrap">{running ? `稼働 ${dur}` : `${new Date(e.ended_at!).toLocaleString('ja-JP')}（${dur}）`}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+      {hostOk && (
+        <Card title="負荷のふりかえり（重い時間の原因）">
+          <p className="mb-3 text-xs text-muted">過去にCPU/メモリが重かった時間帯を長期にさかのぼって確認できます。グラフの<b>重い所をクリック</b>すると、その瞬間のプロセス内訳・起動/終了・アラートをまとめて表示します。</p>
+          <ProcPeaks host={hostOk} />
         </Card>
       )}
 
-      {accepted.length > 0 && (
+      {hostOk && (
+        <Card title="注意が必要なプロセス">
+          <NoticeTabs drift={drift} review={review} accepted={accepted} unsuppressProc={unsuppressProc} />
+        </Card>
+      )}
+
+      {hostOk && (lifeRunning.length > 0 || lifeEnded.length > 0) && (
+        <details className="rounded-lg border border-line bg-panel">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">起動/終了の記録 <span className="font-normal text-muted">（主なプロセスのみ・短命/カーネルは除外）</span></summary>
+          <div className="space-y-4 border-t border-line p-4">
+            <p className="text-xs text-muted">2分以上動いた主なプロセスの起動・終了です（カーネルスレッドや短命の接続処理など {lifeTotal.toLocaleString()} 件の雑多な記録は除外）。起動時刻は etime から逆算するため監視開始前から動いているものも正確です。</p>
+            <div>
+              <div className="mb-1 text-xs font-semibold">稼働中（稼働が長い順）</div>
+              {lifeRunning.length === 0 ? <p className="text-xs text-muted">なし</p> : (
+                <ul className="divide-y divide-line">
+                  {lifeRunning.map((e, i) => {
+                    const dur = fmtDur(Date.now() - new Date(e.started_at).getTime());
+                    return (
+                      <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-xs">
+                        <span className="shrink-0 rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-700 dark:bg-green-950 dark:text-green-200">稼働中</span>
+                        <span className="min-w-0 flex-1 basis-40 truncate font-mono" title={e.cmd}><MaskFree>{e.cmd}</MaskFree></span>
+                        <span className="shrink-0 text-muted">{e.usr}</span>
+                        <span className="shrink-0 whitespace-nowrap tabular-nums text-muted">稼働 {dur}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+            <div>
+              <div className="mb-1 text-xs font-semibold">最近終了（長く動いたもの）</div>
+              {lifeEnded.length === 0 ? <p className="text-xs text-muted">なし</p> : (
+                <ul className="divide-y divide-line">
+                  {lifeEnded.map((e, i) => {
+                    const dur = fmtDur(new Date(e.ended_at!).getTime() - new Date(e.started_at).getTime());
+                    return (
+                      <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-xs text-muted">
+                        <span className="shrink-0 rounded bg-bg px-1.5 py-0.5 text-[10px] font-semibold">終了</span>
+                        <span className="min-w-0 flex-1 basis-40 truncate font-mono" title={e.cmd}><MaskFree>{e.cmd}</MaskFree></span>
+                        <span className="shrink-0">{e.usr}</span>
+                        <span className="shrink-0 whitespace-nowrap tabular-nums">{new Date(e.ended_at!).toLocaleString('ja-JP', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}（{dur}）</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        </details>
+      )}
+
+      {!hostOk && accepted.length > 0 && (
         <Card title={`承知済み（今後は通知しない）・${accepted.length}件`}>
           <p className="mb-3 text-xs text-muted">「今後は通知しない」で受容したプロセス事象です（例：更新後に残った削除済みバイナリ）。毎日の再通知は止めています。解除すると再び通知対象に戻ります。</p>
           <ul className="divide-y divide-line">

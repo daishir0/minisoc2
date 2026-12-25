@@ -471,17 +471,58 @@ async function housekeeping() {
   await q('DELETE FROM sessions WHERE expires_at < now()');
 }
 
+// Hourly process peak rollup: for every (host, hour) present in the recent host_proc detail, record the
+// busiest scan (max total %CPU) and its top offenders into host_proc_peak. Idempotent: on conflict it keeps
+// the higher peak, so re-running over the retained window only refines each hour. Runs often so the long
+// trend includes the current hour within minutes; housekeeping also calls it right before pruning.
+async function rollupProcPeaks() {
+  await q(
+    `WITH scan_tot AS (
+       SELECT host_id, scanned_at, date_trunc('hour', scanned_at) AS hr,
+              sum(cpu)::int AS cpu_total, count(*)::int AS procs, sum(rss_kb)::bigint AS rss_total
+       FROM host_proc GROUP BY host_id, scanned_at
+     ),
+     peak AS (
+       SELECT DISTINCT ON (host_id, hr) host_id, hr, scanned_at, cpu_total, procs, rss_total
+       FROM scan_tot ORDER BY host_id, hr, cpu_total DESC, scanned_at DESC
+     ),
+     top AS (
+       SELECT p.host_id, p.hr, p.scanned_at, COALESCE((
+         SELECT jsonb_agg(t) FROM (
+           SELECT pid, usr, cmd, round(cpu::numeric, 1) AS cpu, rss_kb
+           FROM host_proc hp WHERE hp.host_id = p.host_id AND hp.scanned_at = p.scanned_at
+           ORDER BY cpu DESC LIMIT 8
+         ) t), '[]'::jsonb) AS top
+       FROM peak p
+     )
+     INSERT INTO host_proc_peak(host_id, hour, scanned_at, cpu_total, ncpu, procs, rss_total_kb, mem_used_mb, mem_total_mb, swap_used_mb, top)
+     SELECT p.host_id, p.hr, p.scanned_at, p.cpu_total, COALESCE(s.ncpu, 0), p.procs, p.rss_total,
+            COALESCE(s.mem_used_mb, 0), COALESCE(s.mem_total_mb, 0), COALESCE(s.swap_used_mb, 0), t.top
+     FROM peak p
+     LEFT JOIN top t ON t.host_id = p.host_id AND t.hr = p.hr
+     LEFT JOIN host_sys s ON s.host_id = p.host_id AND s.scanned_at = p.scanned_at
+     ON CONFLICT (host_id, hour) DO UPDATE SET
+       scanned_at = EXCLUDED.scanned_at, cpu_total = EXCLUDED.cpu_total, ncpu = EXCLUDED.ncpu,
+       procs = EXCLUDED.procs, rss_total_kb = EXCLUDED.rss_total_kb, mem_used_mb = EXCLUDED.mem_used_mb,
+       mem_total_mb = EXCLUDED.mem_total_mb, swap_used_mb = EXCLUDED.swap_used_mb, top = EXCLUDED.top
+     WHERE EXCLUDED.cpu_total >= host_proc_peak.cpu_total`);
+}
+
 // Raw logs: drop partitions past the retention period and pre-create tomorrow's.
 async function logRetention() {
   const policy = await getPolicy();
   const dropped = await dropOldPartitions(policy.logRetentionDays);
   if (dropped.length) log(`dropped raw log partitions: ${dropped.join(', ')}`);
   await q("DELETE FROM log_hits WHERE ts < now() - ($1 || ' days')::interval", [String(Math.max(policy.logRetentionDays, 90))]);
-  // Raw process snapshots are now taken every ~60s on every host, so keep only a short window (live view +
-  // detection + trend charts all use recent scans); the long-term record is the compact host_proc_event
-  // lifecycle (30 days). This caps the 60s-cadence volume.
-  await q("DELETE FROM host_proc WHERE scanned_at < now() - interval '2 days'");
-  await q("DELETE FROM host_sys WHERE scanned_at < now() - interval '2 days'");
+  // Raw process snapshots are taken every ~60s on every host, so the full per-process detail is kept only
+  // for a recent window (live view + detection + the fine-grained trend/breakdown use these scans). The
+  // long-term record is the compact host_proc_event lifecycle and the hourly host_proc_peak rollup
+  // (busiest scan per hour + its offenders), so a spike weeks ago can still be explained without paying the
+  // 60s-cadence volume for every process. Roll up BEFORE pruning so no finished hour is lost.
+  await rollupProcPeaks();
+  await q("DELETE FROM host_proc WHERE scanned_at < now() - interval '7 days'");
+  await q("DELETE FROM host_sys WHERE scanned_at < now() - interval '7 days'");
+  await q("DELETE FROM host_proc_peak WHERE hour < now() - interval '400 days'");
   await q("DELETE FROM disk_daily WHERE day < now()::date - 400"); // storage trend: ~13 months of daily points
   await pruneLogSeen();
   await ensurePartition(new Date(Date.now() + 86400_000).toISOString().slice(0, 10));
@@ -816,6 +857,7 @@ async function tick(n: number) {
     ['webDaily', webDaily, 30],
     ['procScan', async () => { const n = await scanProcesses(); if (n) log(`procScan: ${n} alerts`); }, 3],
     ['procLifecycle', async () => { const n = await procLifecycle(); if (n) log(`procLifecycle: ${n} hosts updated`); }, 2],
+    ['rollupProcPeaks', rollupProcPeaks, 15],
     ['cryptoScan', async () => { const n = await scanCrypto(); if (n) log(`cryptoScan: ${n} alerts`); }, 60],
     ['iocRefresh', async () => { const n = await refreshIocFeeds(); if (n) log(`iocRefresh: ${n} indicators`); }, 180],
     ['outboundScan', async () => { const n = await scanOutbound(); if (n) log(`outboundScan: ${n} alerts`); }, 15],

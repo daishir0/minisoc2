@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Masked, MaskFree } from '@/components/Mask';
 import { LiveBadge } from '@/components/LiveBadge';
 
@@ -36,11 +36,8 @@ function liveFlag(cmd: string, ppid: number | undefined, byPid: Map<number, stri
   if (ppid) { const parent = byPid.get(ppid); if (parent && WEBSVC_C.test(parent) && SHELLY_C.test(cmdBase(cmd))) return `不審な親子：${parent} → ${cmdBase(cmd)}`; }
   return null;
 }
-const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d', '#9aa7b6'];
 type PsKey = 'usr' | 'pid' | 'cpu' | 'rssMb' | 'stat' | 'conn' | 'cmd';
 const fmtMB = (v: number) => (v >= 1024 ? (v / 1024).toFixed(1) + 'GB' : v + 'MB');
-
-const SEVC: Record<string, string> = { critical: 'bg-red-600 text-white', high: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-200', medium: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200', low: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
 
 interface ChartSeries { name?: string; color: string; vals: number[] }
 
@@ -168,7 +165,6 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
   const [d, setD] = useState<Data | null>(null);
   const [loading, setLoading] = useState(false);
   const [q, setQ] = useState('');
-  const [sel, setSel] = useState(0);
   const [sortK, setSortK] = useState<PsKey | ''>('');
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const [live, setLive] = useState(false);
@@ -177,6 +173,10 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
   const [conns, setConns] = useState<Record<number, { raddr: string; rport: number }[]>>({});
   const [liveConn, setLiveConn] = useState(false);
   const [liveAt, setLiveAt] = useState<number | null>(null);
+  // ps-row expander: the PID whose short CPU/RSS trend is shown inline, fetched on demand.
+  const [openPid, setOpenPid] = useState<number | null>(null);
+  const [pidTrend, setPidTrend] = useState<{ scans: string[]; cpu: number[]; rss: number[]; name: string } | null>(null);
+  const [pidLoading, setPidLoading] = useState(false);
 
   // Pull hosts have no resident agent, but ps is a live reading over SSH — so the worker SSH-samples it
   // while watched (near-live, ~8s). Logs still lag, but process monitoring works. isPull only changes the
@@ -224,9 +224,16 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
 
   useEffect(() => {
     if (!host) return;
-    setLoading(true); setSel(0);
+    setLoading(true); setOpenPid(null); setPidTrend(null);
     fetch(`/api/processes?host=${host}`).then((r) => r.json()).then((j) => setD(j)).catch(() => setD(null)).finally(() => setLoading(false));
   }, [host]);
+
+  // Toggle the inline per-PID trend under a ps row (fetch the PID's recent CPU/RSS series on demand).
+  const togglePid = (p: number) => {
+    if (openPid === p) { setOpenPid(null); setPidTrend(null); return; }
+    setOpenPid(p); setPidTrend(null); setPidLoading(true);
+    fetch(`/api/processes?host=${host}&pid=${p}`).then((r) => r.json()).then((j) => setPidTrend(j)).catch(() => setPidTrend(null)).finally(() => setPidLoading(false));
+  };
 
   // One ps table for the whole screen: it shows the LIVE snapshot while live monitoring is on, otherwise the
   // latest stored scan. Both rows carry a per-pid outbound-connection count (host_netconn, correlated by pid).
@@ -256,7 +263,6 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
       {label}{sk === k ? <span className="ml-0.5">{skDir === 1 ? '▲' : '▼'}</span> : <span className="ml-0.5 opacity-30">↕</span>}
     </th>
   );
-  const pid = d?.pids?.[sel];
 
   // Summary chips: live values from the current snapshot while monitoring, else the stored summary.
   const sum = live && frame
@@ -273,6 +279,18 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
       ? { procs: d.summary.procs, users: d.summary.users, maxCpu: d.summary.maxCpu, maxRssMb: d.summary.maxRssMb, memTotalMb: d.sys?.memTotalMb ?? null, swapTotalMb: d.sys?.swapTotalMb ?? null, ncpu: d.sys?.ncpu ?? null }
       : null;
   const flashN = (v: number | string) => live ? <b><span key={String(v)} className="cellflash">{v}</span></b> : <b>{v}</b>;
+
+  // Section ①「状態（今）」: four compact chips from the latest scan (or the live frame). Replaces the old
+  // seven-chip row; the long-term trend lives in the 負荷のふりかえり card, so this is just "now".
+  const lastI = (d?.scans?.length ?? 0) - 1;
+  const ncpuNow = live && frame ? (frame.sys?.ncpu ?? null) : (d?.sys?.ncpu ?? null);
+  const cpuNow = live && frame ? Math.round(frame.procs.reduce((a, p) => a + (p.cpu || 0), 0)) : (d && lastI >= 0 ? d.cpuTotal[lastI] : null);
+  const memUsedNow = live && frame ? (frame.sys ? Math.round(frame.sys.memUsedKb / 1024) : null) : (d && lastI >= 0 ? d.memUsed[lastI] : null);
+  const memTotalNow = live && frame ? (frame.sys ? Math.round(frame.sys.memTotalKb / 1024) : null) : (d?.sys?.memTotalMb ?? null);
+  const swapNow = live && frame ? (frame.sys ? Math.round(frame.sys.swapUsedKb / 1024) : null) : (d && lastI >= 0 ? d.swapUsed[lastI] : null);
+  const cpuPctNow = cpuNow != null && ncpuNow ? Math.round((cpuNow / (ncpuNow * 100)) * 100) : null;
+  const memPctNow = memUsedNow != null && memTotalNow ? Math.round((memUsedNow / memTotalNow) * 100) : null;
+  const barTone = (pct: number | null) => pct == null ? 'bg-slate-300' : pct >= 90 ? 'bg-red-600' : pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500';
 
   return (
     <div className="space-y-4">
@@ -319,26 +337,30 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
         </div>
       )}
 
-      {sum && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          {live && <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600"><span className="inline-block h-2 w-2 animate-pulse rounded-full bg-red-600" />ライブ</span>}
-          <span className="rounded border border-line bg-panel px-3 py-1">プロセス {flashN(sum.procs)}</span>
-          <span className="rounded border border-line bg-panel px-3 py-1">ユーザー {flashN(sum.users)}</span>
-          <span className="rounded border border-line bg-panel px-3 py-1">最大CPU {flashN(`${sum.maxCpu}%`)}</span>
-          <span className="rounded border border-line bg-panel px-3 py-1">最大RSS {flashN(`${sum.maxRssMb}M`)}</span>
-          {sum.memTotalMb != null && <span className="rounded border border-line bg-panel px-3 py-1">物理RAM <b>{fmtMB(sum.memTotalMb)}</b></span>}
-          {sum.swapTotalMb != null && sum.swapTotalMb > 0 && <span className="rounded border border-line bg-panel px-3 py-1">スワップ <b>{fmtMB(sum.swapTotalMb)}</b></span>}
-          {sum.ncpu != null && <span className="rounded border border-line bg-panel px-3 py-1">CPUコア <b>{sum.ncpu}</b></span>}
+      {!live && sum && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-lg border border-line bg-panel p-2.5">
+            <div className="text-[11px] text-muted">CPU</div>
+            <div className="text-lg font-bold tabular-nums">{cpuNow != null ? `${cpuNow}%` : '—'}{ncpuNow ? <span className="text-xs font-normal text-muted"> / {ncpuNow * 100}%</span> : ''}</div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded bg-bg"><div className={`h-full ${barTone(cpuPctNow)}`} style={{ width: `${Math.min(100, cpuPctNow ?? 0)}%` }} /></div>
+          </div>
+          <div className="rounded-lg border border-line bg-panel p-2.5">
+            <div className="text-[11px] text-muted">メモリ</div>
+            <div className="text-lg font-bold tabular-nums">{memUsedNow != null ? fmtMB(memUsedNow) : '—'}{memTotalNow ? <span className="text-xs font-normal text-muted"> / {fmtMB(memTotalNow)}</span> : ''}</div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded bg-bg"><div className={`h-full ${barTone(memPctNow)}`} style={{ width: `${Math.min(100, memPctNow ?? 0)}%` }} /></div>
+          </div>
+          <div className="rounded-lg border border-line bg-panel p-2.5">
+            <div className="text-[11px] text-muted">スワップ</div>
+            <div className="text-lg font-bold tabular-nums">{swapNow != null ? (swapNow > 0 ? fmtMB(swapNow) : 'なし') : '—'}</div>
+            <div className="text-[11px] text-muted">{sum.swapTotalMb ? `全体 ${fmtMB(sum.swapTotalMb)}` : ''}</div>
+          </div>
+          <div className="rounded-lg border border-line bg-panel p-2.5">
+            <div className="text-[11px] text-muted">プロセス数</div>
+            <div className="text-lg font-bold tabular-nums">{sum.procs}</div>
+            <div className="text-[11px] text-muted">ユーザー {sum.users}</div>
+          </div>
         </div>
       )}
-
-      {d && (d.suspicious.length === 0
-        ? <p className="rounded-md border border-green-600 bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-950/40 dark:text-green-200">🟢 要確認プロセスなし</p>
-        : <div className="space-y-1">{d.suspicious.map((a, i) => (
-            <div key={i} className="flex items-start gap-2 rounded-md border border-line bg-panel p-2 text-sm">
-              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${SEVC[a.severity] ?? ''}`}>{a.severity}</span>
-              <span className="min-w-0 break-all">{a.title}</span>
-            </div>))}</div>)}
 
       <div className="rounded-lg border border-line p-3">
         <div className="mb-2 flex items-center gap-2">
@@ -350,72 +372,33 @@ export function ProcessDashboard({ hosts, host: fixedHost }: { hosts: { id: stri
             <tbody>{ps.map((p) => {
               const pc = conns[p.pid] ?? [];
               const flag = live ? liveFlag(p.cmd, p.ppid, byPid) : null;
+              const open = openPid === p.pid;
               return (
-              <tr key={p.pid} className={flag ? 'bg-red-50 dark:bg-red-950/30' : ''}>
+              <Fragment key={p.pid}>
+              <tr onClick={() => togglePid(p.pid)} className={`cursor-pointer hover:bg-accent/10 ${flag ? 'bg-red-50 dark:bg-red-950/30' : ''} ${open ? 'bg-accent/10' : ''}`} title="クリックでこのプロセスの直近トレンド">
                 <td>{p.usr}</td><td>{p.pid}</td>
                 <td className={p.cpu >= 90 ? 'font-bold text-red-600' : ''}>{live ? <span key={p.cpu} className="cellflash">{p.cpu}</span> : p.cpu}</td>
                 <td>{live ? <span key={p.rssMb} className="cellflash">{p.rssMb}M</span> : `${p.rssMb}M`}</td>
                 <td>{p.stat}</td>
                 <td className="whitespace-nowrap">{live ? <span key={pc.length} className="cellflash">{pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>}</span> : (pc.length ? <span title={pc.map((c) => `${c.raddr}:${c.rport}`).join('\n')} className="text-accent">🌐 {pc.length}</span> : <span className="text-muted">—</span>)}</td>
-                <td className="max-w-[320px] truncate" title={flag ? `${flag}\n${p.cmd}` : p.cmd}>{flag && <span className="mr-1 font-bold text-red-600" title={flag}>⚠</span>}{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
-              </tr>);
+                <td className="max-w-[320px] truncate" title={flag ? `${flag}\n${p.cmd}` : p.cmd}><span className="mr-1 text-[9px] text-muted">{open ? '▼' : '▶'}</span>{flag && <span className="mr-1 font-bold text-red-600" title={flag}>⚠</span>}{p.deleted ? '⚠(deleted) ' : ''}<MaskFree>{p.cmd}</MaskFree></td>
+              </tr>
+              {open && (
+                <tr><td colSpan={7} className="bg-bg p-2">
+                  {pidLoading ? <p className="py-2 text-center text-[11px] text-muted">読み込み中…</p>
+                    : pidTrend && pidTrend.scans.length ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div><div className="mb-1 text-[11px] text-muted">%cpu（直近）</div><Chart scans={pidTrend.scans} mode="line" h={90} unit="%" pl={30} series={[{ color: '#d33a3a', vals: pidTrend.cpu }]} /></div>
+                        <div><div className="mb-1 text-[11px] text-muted">RSS（MB・直近）</div><Chart scans={pidTrend.scans} mode="line" h={90} unit="M" pl={36} series={[{ color: '#7c5cd6', vals: pidTrend.rss }]} /></div>
+                      </div>
+                    ) : <p className="py-2 text-center text-[11px] text-muted">このPIDの時系列はありません（終了済み/新規の可能性）。</p>}
+                </td></tr>
+              )}
+              </Fragment>);
             })}</tbody></table>
         </div>
-        <p className="mt-1 text-xs text-muted">{ps.length} / {(live && frame ? frame.procs.length : d?.ps?.length) ?? 0} 表示</p>
+        <p className="mt-1 text-xs text-muted">{ps.length} / {(live && frame ? frame.procs.length : d?.ps?.length) ?? 0} 表示 ・ 行クリックでトレンド</p>
       </div>
-
-      {d?.scans?.length ? (
-        <>
-          <div className="rounded-lg border border-line p-3">
-            <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
-              <span className="text-sm font-semibold">メモリ使用（実使用 ＋ スワップ）</span>
-              {d.sys && <span className="text-[11px] text-muted">物理RAM {fmtMB(d.sys.memTotalMb)}{d.sys.swapTotalMb > 0 ? `・スワップ ${fmtMB(d.sys.swapTotalMb)}` : '・スワップなし'}</span>}
-            </div>
-            {d.sys ? (<>
-              <Chart scans={d.scans} mode="area" h={150} unit="M" pl={40}
-                series={[{ name: '実使用RAM', color: '#2557d6', vals: d.memUsed }, { name: 'スワップ使用', color: '#dc2626', vals: d.swapUsed }]}
-                maxLine={{ value: d.sys.memTotalMb, label: `物理RAM ${fmtMB(d.sys.memTotalMb)}` }} />
-              <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
-                <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#2557d6' }} />実使用RAM</span>
-                <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: '#dc2626' }} />スワップ使用</span>
-                <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4" style={{ background: '#dc2626' }} />物理RAM上限</span>
-              </div>
-            </>) : (
-              <p className="py-6 text-center text-xs text-muted">総メモリ・スワップ量はエージェント更新（0.1.17）後の次回収集から表示されます。下の「プロセス別RSS内訳」は現在も表示中です。</p>
-            )}
-          </div>
-          <div className="rounded-lg border border-line p-3">
-            <div className="mb-1 text-sm font-semibold">メモリ内訳（プロセス別 RSS 積み上げ）</div>
-            <Chart scans={d.scans} mode="area" h={150} unit="M" pl={40} series={d.memStack.map((s, i) => ({ name: s.name, color: COLORS[i % COLORS.length], vals: s.rss }))} />
-            <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">
-              {d.memStack.map((s, i) => <span key={i} className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[i % COLORS.length] }} />{s.name}</span>)}
-            </div>
-            <p className="mt-1 text-[11px] text-muted">※ RSS合計は共有メモリを多重計上するため、上の実使用RAMより大きく出ることがあります（offender特定用）。</p>
-          </div>
-          <div className="rounded-lg border border-line p-3">
-            <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
-              <span className="text-sm font-semibold">CPU（%cpu 合計）</span>
-              {d.sys && <span className="text-[11px] text-muted">上限 {d.sys.ncpu}コア × 100% = {d.sys.ncpu * 100}%</span>}
-            </div>
-            <Chart scans={d.scans} mode="line" h={110} unit="%" pl={34} series={[{ color: 'var(--accent)', vals: d.cpuTotal }]}
-              maxLine={d.sys ? { value: d.sys.ncpu * 100, label: `上限 ${d.sys.ncpu}×100%` } : undefined} />
-          </div>
-
-          <div className="rounded-lg border border-line p-3">
-            <div className="mb-2 text-sm font-semibold">同一PIDの時系列</div>
-            <div className="mb-2 flex flex-wrap gap-1">
-              {d.pids.map((p, i) => <button key={p.pid} type="button" onClick={() => setSel(i)} className={`rounded-full border px-2.5 py-1 text-xs font-mono ${i === sel ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{p.name} {p.pid}</button>)}
-            </div>
-            {pid && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div><div className="mb-1 text-xs text-muted">rss_kb（MB）</div><Chart scans={d.scans} mode="line" h={110} unit="M" pl={34} series={[{ color: '#7c5cd6', vals: pid.rss }]} /></div>
-                <div><div className="mb-1 text-xs text-muted">%cpu</div><Chart scans={d.scans} mode="line" h={110} unit="%" pl={34} series={[{ color: '#d33a3a', vals: pid.cpu }]} /></div>
-              </div>
-            )}
-          </div>
-        </>
-      ) : null}
-
     </div>
   );
 }
