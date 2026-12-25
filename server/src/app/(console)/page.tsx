@@ -72,10 +72,12 @@ export default async function Home() {
   const feeds = (await feedOverview())
     .sort((a, b) => (b.lastIngest ? b.lastIngest.getTime() : 0) - (a.lastIngest ? a.lastIngest.getTime() : 0))
     .slice(0, 8);
-  // 下段右: most recent host collections (one row per report, newest first).
-  const recentReports = await q<{ host: string; kind: string; received_at: Date; package_count: number; errs: number | null }>(
-    `SELECT h.name AS host, h.kind, r.received_at, r.package_count, jsonb_array_length(r.errors) AS errs
-     FROM reports r JOIN hosts h ON h.id=r.host_id ORDER BY r.received_at DESC LIMIT 7`);
+  // 下段右: the LATEST collection per host (one row each), newest first — not every recent report.
+  const recentReports = (await q<{ host: string; kind: string; received_at: Date; package_count: number; errs: number | null }>(
+    `SELECT DISTINCT ON (r.host_id) h.name AS host, h.kind, r.received_at, r.package_count, jsonb_array_length(r.errors) AS errs
+     FROM reports r JOIN hosts h ON h.id=r.host_id WHERE NOT h.disabled
+     ORDER BY r.host_id, r.received_at DESC`))
+    .sort((a, b) => b.received_at.getTime() - a.received_at.getTime());
   const DAY_MS = 86400_000;
   const mail = await getMail();
   const onboarding = await getSetting<{ dismissed: boolean }>('onboarding', { dismissed: false });
