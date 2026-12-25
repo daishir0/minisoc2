@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Masked, MaskFree } from '@/components/Mask';
 import { Timeline } from '@/components/Timeline';
 import { TrendChart } from '@/components/TrendChart';
-import { Card, Stat, SEV_LABEL } from '@/components/ui';
+import { Card, SEV_LABEL, ago } from '@/components/ui';
 import { FleetOps } from '@/components/FleetOps';
 import { q } from '@/lib/db';
 import { getMail, getPolicy, getSetting } from '@/lib/settings';
@@ -30,6 +30,19 @@ export default async function Home() {
             -- File integrity shown as the latest daily snapshot's day-over-day diff (max 1 day), details on /integrity.
             (SELECT count(*) FROM host_file_day WHERE day > current_date - 30 AND sev='critical' AND acked_at IS NULL) AS filechange`,
   );
+  // Per-host connectivity for the ホスト接続 card: live (control channel up now), batch (reporting on
+  // schedule — includes pull hosts, which never hold a WS), or stale (stopped / overdue beyond staleHours).
+  const conn = await q<{ id: string; name: string; kind: string; state: 'live' | 'batch' | 'stale'; last_seen_at: Date | null }>(
+    `SELECT id, name, kind, last_seen_at,
+       CASE WHEN stale_alerted OR last_seen_at IS NULL OR last_seen_at < now() - ($1 || ' hours')::interval THEN 'stale'
+            WHEN ws_seen_at IS NOT NULL AND ws_seen_at > now() - interval '75 seconds' THEN 'live'
+            ELSE 'batch' END AS state
+     FROM hosts WHERE NOT disabled ORDER BY name`, [String(policy.staleHours)]);
+  const connUp = conn.filter((h) => h.state !== 'stale').length;
+  const staleHosts = conn.filter((h) => h.state === 'stale');
+  const DOT: Record<string, string> = { live: 'bg-emerald-500', batch: 'bg-sky-500', stale: 'bg-red-500' };
+  const STATE_LABEL: Record<string, string> = { live: 'ライブ接続', batch: '報告中', stale: '報告停止' };
+
   const tasks = (await listTasks()).filter((x) => x.status !== 'hold' || x.overdue);
   const det = await openDetections(5);
   // Exclusion reviews whose review date has arrived (previously only on the removed /actions page).
@@ -125,9 +138,9 @@ export default async function Home() {
       {nKev + nCrit + nStale + nLog + nFile === 0 ? (
         <Card><p className="text-lg">🟢 KEV・緊急の未対応、ログ脅威、監視ファイルの重要な変化、報告停止はありません（全{t.hosts}台）。</p></Card>
       ) : (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {/* One tile: 対応可能（パッチあり）を主役に、パッチ未提供を補足で併記。各行から該当フィルタへ。 */}
-          <div className="rounded-lg border border-line bg-panel p-4">
+        <div className="grid grid-cols-2 items-stretch gap-3 lg:grid-cols-4">
+          {/* 脆弱性: 対応可能（パッチあり）を主役に、パッチ未提供を補足で併記。各行から該当フィルタへ。 */}
+          <div className="flex h-full flex-col rounded-lg border border-line bg-panel p-4">
             <div className="text-xs text-muted">脆弱性（KEV・{SEV_LABEL[policy.screenLevel]}以上）</div>
             <Link href="/findings/list?fix=has" className="mt-1 flex items-baseline gap-2">
               <span className={`text-2xl font-semibold ${nFix ? 'text-red-600' : 'text-muted'}`}>{nFix || '—'}</span>
@@ -138,9 +151,35 @@ export default async function Home() {
               <span className="text-muted">パッチ未提供（監視のみ）</span>
             </Link>
           </div>
-          <Stat label="ログ脅威（24時間）" value={nLog || '—'} href="/logs" tone={nLog ? 'text-orange-500' : 'text-muted'} />
-          <Stat label="ファイル変化（前日比・重要）" value={nFile || '—'} href="/integrity" tone={nFile ? 'text-red-600' : 'text-muted'} />
-          <Stat label={`報告停止（全${t.hosts}台）`} value={nStale || '—'} href="/hosts" tone={nStale ? 'text-orange-500' : 'text-muted'} />
+          <Link href="/logs" className="flex h-full flex-col rounded-lg border border-line bg-panel p-4">
+            <div className="text-xs text-muted">ログ脅威（24時間）</div>
+            <div className={`mt-1 text-2xl font-semibold ${nLog ? 'text-orange-500' : 'text-muted'}`}>{nLog || '—'}</div>
+          </Link>
+          <Link href="/integrity" className="flex h-full flex-col rounded-lg border border-line bg-panel p-4">
+            <div className="text-xs text-muted">ファイル変化（前日比・重要）</div>
+            <div className={`mt-1 text-2xl font-semibold ${nFile ? 'text-red-600' : 'text-muted'}`}>{nFile || '—'}</div>
+          </Link>
+          {/* ホスト接続: 対象ホストが正しくつながっているかを一目で。ドット＝ホスト、色＝状態。停止があれば名前を明示。 */}
+          <Link href="/findings" className="flex h-full flex-col rounded-lg border border-line bg-panel p-4">
+            <div className="text-xs text-muted">ホスト接続</div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className={`text-2xl font-semibold ${nStale ? 'text-orange-500' : 'text-emerald-600'}`}>{connUp}</span>
+              <span className="text-sm text-muted">/ {conn.length} 接続中</span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {conn.map((h) => (
+                <span key={h.id} title={`${STATE_LABEL[h.state]}${h.last_seen_at ? `・報告 ${ago(h.last_seen_at)}` : ''}`}
+                  className={`inline-block h-2.5 w-2.5 rounded-full ${DOT[h.state]}`} />
+              ))}
+            </div>
+            {staleHosts.length > 0 ? (
+              <div className="mt-auto pt-2 text-xs text-red-600">
+                🔴 停止 {staleHosts.length}台：{staleHosts.slice(0, 3).map((h, i) => <span key={h.id}>{i > 0 ? '、' : ''}<Masked kind="host">{h.name}</Masked></span>)}{staleHosts.length > 3 ? ` ほか${staleHosts.length - 3}` : ''}
+              </div>
+            ) : (
+              <div className="mt-auto pt-2 text-xs text-muted"><span className="mr-2"><span className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500 align-middle" />ライブ</span><span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-sky-500 align-middle" />報告中（プル含む）</span></div>
+            )}
+          </Link>
         </div>
       )}
 
