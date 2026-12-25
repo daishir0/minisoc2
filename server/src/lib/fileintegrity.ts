@@ -97,16 +97,36 @@ export async function ingestFiles(
     if (p) reported.set(p, { p, h: nul(String(f.h ?? '')).slice(0, 128), s: Number(f.s) || 0, m: Number(f.m) || 0 });
   }
 
+  // Rename/identity key: a file's CONTENT identity, independent of its path — the SHA when the file is
+  // hashed (strong), else its size+mtime (the granularity metadata-only files are tracked at). Used to fold a
+  // removed+added pair that is really ONE unchanged file whose path STRING merely wobbled between runs — e.g.
+  // a non-ASCII filename that decoded to U+FFFD (��) differently, or an NFC↔NFD normalisation shift. Such a
+  // wobble otherwise surfaces as a spurious delete+add; here it collapses to a suppressed rename.
+  const idKey = (sha: string, size: number, mtime: number): string | null =>
+    sha ? `h:${sha}` : (size > 0 || mtime > 0) ? `m:${size}:${mtime}` : null; // null = too weak to match on
+
   const changes: Change[] = [];
+  let renames = 0;
   if (!firstBaseline) {
+    const addedC: { p: string; f: FileHash }[] = [];
     for (const [p, f] of reported) {
       const prev = base.get(p);
-      if (prev === undefined) { if (complete) changes.push({ path: p, kind: 'added', sev: pathSeverity(p), sha: changeTok(f) }); } // else: converging, absorb quietly
+      if (prev === undefined) { if (complete) addedC.push({ p, f }); } // else: converging, absorb quietly
       else if (isChanged(prev, f)) changes.push({ path: p, kind: 'changed', sev: pathSeverity(p), sha: changeTok(f) });
     }
-    if (!truncated) {
-      for (const p of base.keys()) if (!reported.has(p)) changes.push({ path: p, kind: 'removed', sev: pathSeverity(p), sha: base.get(p)?.sha ?? '' });
+    const removedC = !truncated ? [...base.keys()].filter((p) => !reported.has(p)).map((p) => ({ p, prev: base.get(p)! })) : [];
+    // Index removed files by content identity, then fold any added file that matches an unconsumed one (same
+    // bytes under a new name = rename, not delete+add). O(n). removed only exists when !truncated.
+    const remIdx = new Map<string, { p: string; prev: { sha: string; size: number; mtime: number } }[]>();
+    for (const r of removedC) { const k = idKey(r.prev.sha, r.prev.size, r.prev.mtime); if (k) (remIdx.get(k) ?? remIdx.set(k, []).get(k)!).push(r); }
+    const consumed = new Set<string>();
+    for (const a of addedC) {
+      const k = idKey(a.f.h, a.f.s, a.f.m);
+      const match = k ? remIdx.get(k)?.find((r) => !consumed.has(r.p)) : undefined;
+      if (match) { consumed.add(match.p); renames++; } // same content, new name → suppress the spurious pair
+      else changes.push({ path: a.p, kind: 'added', sev: pathSeverity(a.p), sha: changeTok(a.f) });
     }
+    for (const r of removedC) if (!consumed.has(r.p)) changes.push({ path: r.p, kind: 'removed', sev: pathSeverity(r.p), sha: r.prev.sha });
   }
 
   // Auto-promote the baseline to the newly reported state.
@@ -162,7 +182,7 @@ export async function ingestFiles(
   for (const c of changes) byKind[c.kind]++;
   await recordEvent({
     hostId: host.id, kind: 'host_state', important: notable.length > 0, count: changes.length,
-    title: `${host.name}：監視ファイルの変化 ${changes.length}件（追加${byKind.added}・変更${byKind.changed}・削除${byKind.removed}${notable.length ? `、重要 ${notable.length}` : ''}）`,
+    title: `${host.name}：監視ファイルの変化 ${changes.length}件（追加${byKind.added}・変更${byKind.changed}・削除${byKind.removed}${notable.length ? `、重要 ${notable.length}` : ''}${renames ? `、改名${renames}を同定し抑制` : ''}）`,
   });
 
   if (!host.baseline_done) return; // still establishing the host baseline: no per-change alerts

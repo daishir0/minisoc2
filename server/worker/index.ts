@@ -359,14 +359,31 @@ async function fileDailySnapshot() {
     if (snap.size) { // skip the diff on the very first capture for a host
       const diffs: { path: string; kind: string; sev: string; old: string; neu: string }[] = [];
       const seen = new Set<string>();
+      const addedD: { path: string; sha: string; size: number; mtime: number }[] = [];
       for (const b of base) {
         seen.add(b.path);
         const cur = { sha: b.sha, size: Number(b.size), mtime: Number(b.mtime) };
         const prev = snap.get(b.path);
-        if (prev === undefined) diffs.push({ path: b.path, kind: 'added', sev: pathSeverity(b.path), old: '', neu: b.sha });
+        if (prev === undefined) addedD.push({ path: b.path, ...cur });
         else if (moved(prev, cur)) diffs.push({ path: b.path, kind: 'changed', sev: pathSeverity(b.path), old: prev.sha, neu: b.sha });
       }
-      for (const [p, s] of snap) if (!seen.has(p)) diffs.push({ path: p, kind: 'removed', sev: pathSeverity(p), old: s.sha, neu: '' });
+      const removedD = [...snap].filter(([p]) => !seen.has(p)).map(([p, s]) => ({ path: p, sha: s.sha, size: s.size, mtime: s.mtime }));
+      // Rename fold: a removed+added pair with the SAME content identity (SHA, else size+mtime) is one file
+      // whose path string wobbled between captures (non-ASCII U+FFFD decode drift / NFC↔NFD), not a real
+      // delete+add. Collapse it so the daily heatmap stops showing spurious add+remove pairs. O(n).
+      const idKey = (sha: string, size: number, mtime: number): string | null =>
+        sha ? `h:${sha}` : (size > 0 || mtime > 0) ? `m:${size}:${mtime}` : null;
+      const remIdx = new Map<string, typeof removedD>();
+      for (const r of removedD) { const k = idKey(r.sha, r.size, r.mtime); if (k) (remIdx.get(k) ?? remIdx.set(k, []).get(k)!).push(r); }
+      const consumed = new Set<string>(); let renames = 0;
+      for (const a of addedD) {
+        const k = idKey(a.sha, a.size, a.mtime);
+        const m = k ? remIdx.get(k)?.find((r) => !consumed.has(r.path)) : undefined;
+        if (m) { consumed.add(m.path); renames++; }
+        else diffs.push({ path: a.path, kind: 'added', sev: pathSeverity(a.path), old: '', neu: a.sha });
+      }
+      for (const r of removedD) if (!consumed.has(r.path)) diffs.push({ path: r.path, kind: 'removed', sev: pathSeverity(r.path), old: r.sha, neu: '' });
+      if (renames) log(`file-daily ${h.id.slice(0, 8)}: folded ${renames} rename(s) (same content, new name)`);
       await q('DELETE FROM host_file_day WHERE host_id=$1 AND day=$2', [h.id, today]);
       for (let i = 0; i < diffs.length; i += 2000) {
         const c = diffs.slice(i, i + 2000);
