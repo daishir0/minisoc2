@@ -16,7 +16,9 @@ const log = (...a: unknown[]) => console.log(new Date().toISOString(), '[pullstr
 
 // The sample loop, fed to `sh -s` over the session's stdin (NOT `sh -c <arg>` — ssh space-joins remote
 // argv and the remote shell re-parses it, which would split the quoted script). @@E@@ delimits each frame.
-const LOOP = `while :; do echo @@P@@; ps -axww -o pid,ppid,user,pcpu,rss,vsz,stat,etime,args 2>/dev/null | head -n 2000; echo @@M@@; cat /proc/meminfo 2>/dev/null | grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):'; echo @@C@@; (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null); echo @@E@@; sleep ${SAMPLE_SEC}; done\n`;
+// @@M@@ emits Linux /proc/meminfo lines AND FreeBSD sysctl lines (one of the two is empty per OS); parseFrame
+// reads whichever is present, so a FreeBSD pull host (no /proc/meminfo) still reports total RAM + free pages.
+const LOOP = `while :; do echo @@P@@; ps -axww -o pid,ppid,user,pcpu,rss,vsz,stat,etime,args 2>/dev/null | head -n 2000; echo @@M@@; cat /proc/meminfo 2>/dev/null | grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):'; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_cache_count 2>/dev/null; echo @@C@@; (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null); echo @@E@@; sleep ${SAMPLE_SEC}; done\n`;
 
 function parseFrame(block: string): LiveProcFrame | null {
   if (!block.includes('@@P@@')) return null;
@@ -25,11 +27,18 @@ function parseFrame(block: string): LiveProcFrame | null {
   const cSec = ((block.split('@@C@@')[1] ?? '').split('@@E@@')[0] ?? '').trim();
   const procs = parseProc(pSec).map((p) => ({ pid: p.pid, ppid: p.ppid, user: p.user, cpu: p.cpu, rss: p.rss, cmd: p.cmd, etime: p.etime }));
   const mem: Record<string, number> = {};
-  for (const line of mSec.split('\n')) { const m = line.match(/^(\w+):\s*(\d+)/); if (m) mem[m[1]] = Number(m[2]); }
+  // Matches both "MemTotal: 123 kB" (Linux) and "hw.physmem: 123" (FreeBSD sysctl).
+  for (const line of mSec.split('\n')) { const m = line.match(/^([\w.]+):\s*(\d+)/); if (m) mem[m[1]] = Number(m[2]); }
   const ncpu = Number(cSec.split('\n')[0]) || 0;
-  const sys = mem.MemTotal
-    ? { memTotalKb: mem.MemTotal, memUsedKb: mem.MemTotal - (mem.MemAvailable ?? 0), swapTotalKb: mem.SwapTotal ?? 0, swapUsedKb: (mem.SwapTotal ?? 0) - (mem.SwapFree ?? 0), ncpu }
-    : null;
+  let sys: { memTotalKb: number; memUsedKb: number; swapTotalKb: number; swapUsedKb: number; ncpu: number } | null = null;
+  if (mem.MemTotal) { // Linux (/proc/meminfo, values in kB)
+    sys = { memTotalKb: mem.MemTotal, memUsedKb: mem.MemTotal - (mem.MemAvailable ?? 0), swapTotalKb: mem.SwapTotal ?? 0, swapUsedKb: (mem.SwapTotal ?? 0) - (mem.SwapFree ?? 0), ncpu };
+  } else if (mem['hw.physmem']) { // FreeBSD (sysctl, physmem in bytes; free/inactive/cache in pages)
+    const pg = mem['hw.pagesize'] || 4096;
+    const totalKb = Math.round(mem['hw.physmem'] / 1024);
+    const freeKb = Math.round(((mem['vm.stats.vm.v_free_count'] ?? 0) + (mem['vm.stats.vm.v_inactive_count'] ?? 0) + (mem['vm.stats.vm.v_cache_count'] ?? 0)) * pg / 1024);
+    sys = { memTotalKb: totalKb, memUsedKb: Math.max(0, totalKb - freeKb), swapTotalKb: 0, swapUsedKb: 0, ncpu };
+  }
   return { scannedAt: new Date().toISOString(), sys, procs };
 }
 
