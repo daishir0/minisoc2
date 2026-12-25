@@ -118,6 +118,7 @@ export default async function FindingsPage() {
                       <Link href={`/hosts/${h.id}/software/${r.product}`} className="font-medium text-accent">サーバーソフト：{r.name} {r.version}</Link>
                       {r.kind && <span className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{r.kind}</span>}
                       {r.status === 'eol' && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">EOL（サポート終了）</span>}
+                      {r.status === 'distro-eol' && <span title={`上流（本家）の ${r.name} ${r.cycle} 系列はEOLですが、${r.maintainedBy} がセキュリティ修正をバックポートして保守継続中（〜${r.distroEol}）。実CVEはOSアドバイザリ経由で別途検知します。`} className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">上流EOL・{r.maintainedBy}が保守中（〜{r.distroEol}）</span>}
                       {r.status === 'outdated' && (r.severity === 'critical'
                         ? <span title={`最新 ${r.latest} は公式にセキュリティリリースとされています。未適用の修正があるため緊急です。`} className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">最新 {r.latest} 未満（セキュリティ）</span>
                         : <span title={`新しい版 ${r.latest} が出ています（衛生情報。これ自体はCVE確証ではありません）。OSパッケージ導入なら実CVEはOSアドバイザリ経由で別途検知します。`} className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>)}

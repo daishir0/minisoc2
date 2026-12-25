@@ -34,9 +34,16 @@ interface Cycle { cycle: string; latest?: string; eol?: string | boolean; suppor
 // dates. Otherwise a daily endoflife run would revert PHP's latest from 8.4.29 back to 8.4.28.
 const VENDOR_MANAGED_LATEST = new Set(['php', 'nodejs']);
 
+// Linux distributions whose support window tells us an upstream-EOL interpreter is still backported. Fetched
+// from endoflife.date like any other product; each cycle's `eol` is the distro's maintained-until date.
+const DISTRO_PRODUCTS = ['amazon-linux', 'ubuntu', 'debian'];
+// /etc/os-release ID → endoflife.date distro product id.
+const DISTRO_PRODUCT: Record<string, string> = { amzn: 'amazon-linux', ubuntu: 'ubuntu', debian: 'debian' };
+
 export async function syncRuntimeReleases(): Promise<number> {
   const names = (await q<{ name: string }>("SELECT DISTINCT name FROM host_packages WHERE ecosystem='runtime'")).map((r) => r.name.toLowerCase());
-  const products = [...new Set(names.map((n) => RUNTIME_PRODUCTS[n]).filter(Boolean))];
+  // Always include the distros (every host has one) so distro-maintained EOL interpreters can be identified.
+  const products = [...new Set([...names.map((n) => RUNTIME_PRODUCTS[n]).filter(Boolean), ...DISTRO_PRODUCTS])];
   let n = 0;
   for (const product of products) {
     const vendor = VENDOR_MANAGED_LATEST.has(product);
@@ -125,12 +132,17 @@ export async function syncNodeReleases(): Promise<number> {
   return n;
 }
 
-export type RuntimeStatus = 'eol' | 'outdated' | 'ok' | 'unknown';
+// 'distro-eol' = upstream is EOL BUT the OS distro still backports security fixes for this interpreter
+// (e.g. AL2023 maintains python 3.9 to 2028). Not a real risk — real distro CVEs still arrive via the
+// OS-advisory path — so it is informational, not critical. Only applied when the distro is in support.
+export type RuntimeStatus = 'eol' | 'distro-eol' | 'outdated' | 'ok' | 'unknown';
 export interface RuntimePosture {
   name: string; product: string; version: string; kind: string; // kind = PHP SAPI (mod_php/php-fpm/cli) or ''
   status: RuntimeStatus; severity: 'critical' | 'high' | 'low' | 'unknown';
   latest: string; eol: string; cycle: string;
   security: boolean; // the cycle's latest is a security release (behind-latest is then treated as critical)
+  maintainedBy?: string; // for distro-eol: the distro that backports (e.g. "Amazon Linux 2023")
+  distroEol?: string;    // for distro-eol: the distro's own support-end date
 }
 
 const eolPassed = (eol: string): boolean => {
@@ -164,16 +176,43 @@ export function posture(name: string, product: string, version: string, rows: { 
   return { ...out, status: 'ok', severity: 'low' };
 }
 
+const DISTRO_LABEL: Record<string, string> = { 'amazon-linux': 'Amazon Linux', ubuntu: 'Ubuntu', debian: 'Debian' };
+
+// Is the host's OS distribution still within its own support window? If so, an upstream-EOL *system*
+// interpreter is backported by the distro (real CVEs still surface via the OS-advisory path). Returns the
+// distro cycle + its support-end date, or null when the distro/version is unknown OR the distro itself is
+// EOL (AL2 past 2025-06 / Ubuntu past standard support) — in which case upstream-EOL handling is kept.
+export async function distroSupport(host: { os_id?: string; os_version?: string }): Promise<{ label: string; eol: string } | null> {
+  const prod = DISTRO_PRODUCT[(host.os_id ?? '').trim().toLowerCase()];
+  const ver = (host.os_version ?? '').trim();
+  if (!prod || !ver) return null;
+  const rows = await q<{ cycle: string; eol: string }>('SELECT cycle, eol FROM runtime_releases WHERE product=$1', [prod]);
+  const cyc = rows
+    .filter((r) => r.cycle && (ver === r.cycle || ver.startsWith(r.cycle + '.') || ver.startsWith(r.cycle + ' ')))
+    .sort((a, b) => b.cycle.length - a.cycle.length)[0];
+  if (!cyc || eolPassed(cyc.eol)) return null; // unknown distro, or the distro itself is EOL → keep flagging
+  return { label: `${DISTRO_LABEL[prod] ?? prod} ${cyc.cycle}`, eol: String(cyc.eol) };
+}
+
 // Per-host runtime posture (used by matching + the host list UI).
 export async function hostRuntimes(hostId: string): Promise<RuntimePosture[]> {
   const pkgs = await q<{ name: string; version: string; sources: string[] }>("SELECT name, version, sources FROM host_packages WHERE host_id=$1 AND ecosystem='runtime' ORDER BY name", [hostId]);
+  // Distro-maintained context: only a self-managed (rpm/dpkg) host whose distro is still supported gets the
+  // upstream-EOL → distro-eol downgrade. Shared hosting / unknown / EOL distro keep the strict EOL signal.
+  const h = await q1<{ os_id: string; os_version: string }>('SELECT os_id, os_version FROM hosts WHERE id=$1', [hostId]);
+  const ds = (await hostOsManaged(hostId)) ? await distroSupport(h ?? {}) : null;
   const out: RuntimePosture[] = [];
   for (const p of pkgs) {
     const product = RUNTIME_PRODUCTS[p.name.toLowerCase()];
     if (!product) continue;
     const kind = (p.sources ?? []).find((s) => s && s !== 'cli') ?? ''; // PHP SAPI (mod_php/php-fpm) etc.
     const rows = await q<{ cycle: string; latest: string; eol: string; security: boolean }>('SELECT cycle, latest, eol, security FROM runtime_releases WHERE product=$1', [product]);
-    out.push(posture(p.name, product, p.version, rows, kind));
+    const pos = posture(p.name, product, p.version, rows, kind);
+    // Upstream EOL but the distro backports it → informational, not critical (no separate RUNTIME-EOL
+    // finding is raised because match.ts only acts on status 'eol'/'outdated'). Real CVEs for this package
+    // still come through the OS-advisory path.
+    if (pos.status === 'eol' && ds) out.push({ ...pos, status: 'distro-eol', severity: 'low', maintainedBy: ds.label, distroEol: ds.eol });
+    else out.push(pos);
   }
   return out;
 }
