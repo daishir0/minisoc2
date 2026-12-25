@@ -143,6 +143,8 @@ export interface RuntimePosture {
   security: boolean; // the cycle's latest is a security release (behind-latest is then treated as critical)
   maintainedBy?: string; // for distro-eol: the distro that backports (e.g. "Amazon Linux 2023")
   distroEol?: string;    // for distro-eol: the distro's own support-end date
+  acked?: boolean;       // the host has a finding_vex ("対処不要") for this runtime: finding is resolved,
+                         // so the status badge is shown muted instead of alarming (match.ts already dropped it)
 }
 
 const eolPassed = (eol: string): boolean => {
@@ -201,6 +203,12 @@ export async function hostRuntimes(hostId: string): Promise<RuntimePosture[]> {
   // upstream-EOL → distro-eol downgrade. Shared hosting / unknown / EOL distro keep the strict EOL signal.
   const h = await q1<{ os_id: string; os_version: string }>('SELECT os_id, os_version FROM hosts WHERE id=$1', [hostId]);
   const ds = (await hostOsManaged(hostId)) ? await distroSupport(h ?? {}) : null;
+  // Runtimes the operator has registered 対処不要 (finding_vex) for — host-wide (__os__), synthetic RUNTIME-*
+  // findings. The finding itself is already resolved by matching; we carry the ack so the status badge is
+  // shown muted ("対処不要・登録済") instead of alarming red/orange across the UI.
+  const acked = new Set((await q<{ pkg: string }>(
+    "SELECT DISTINCT lower(pkg) AS pkg FROM finding_vex WHERE host_id=$1 AND ecosystem='runtime'", [hostId],
+  )).map((r) => r.pkg));
   const out: RuntimePosture[] = [];
   for (const p of pkgs) {
     const product = RUNTIME_PRODUCTS[p.name.toLowerCase()];
@@ -216,8 +224,9 @@ export async function hostRuntimes(hostId: string): Promise<RuntimePosture[]> {
     // OS-package-managed AND its distro is in support; match.ts raises no finding (it only acts on
     // 'eol'/'outdated'). Real unpatched CVEs for this package still surface via the OS-advisory path
     // (USN/ALAS → host_os_advisories/OSV), so nothing is hidden.
-    if ((pos.status === 'eol' || pos.status === 'outdated') && ds) out.push({ ...pos, status: 'distro-eol', severity: 'low', maintainedBy: ds.label, distroEol: ds.eol });
-    else out.push(pos);
+    const ack = acked.has(p.name.toLowerCase());
+    if ((pos.status === 'eol' || pos.status === 'outdated') && ds) out.push({ ...pos, status: 'distro-eol', severity: 'low', maintainedBy: ds.label, distroEol: ds.eol, acked: ack });
+    else out.push({ ...pos, acked: ack });
   }
   return out;
 }

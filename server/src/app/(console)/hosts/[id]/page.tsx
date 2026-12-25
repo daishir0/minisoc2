@@ -6,6 +6,7 @@ import { HostTypeCompare } from '@/components/HostTypeCompare';
 import { HostTabs } from '@/components/HostTabs';
 import { q, q1 } from '@/lib/db';
 import { hostThreatCounts } from '@/lib/navcounts';
+import { hostRuntimes } from '@/lib/runtime';
 import { getPolicy } from '@/lib/settings';
 import type { HostState } from '@/lib/payload';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
@@ -56,7 +57,11 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
     'SELECT count(*) AS n, COALESCE(max(cpu),0) AS maxcpu FROM host_proc WHERE host_id=$1 AND scanned_at=(SELECT max(scanned_at) FROM host_proc WHERE host_id=$1)', [id]))[0];
   const disk = (await q<{ mount: string; pct: number; avail_gb: number }>(
     'SELECT mount, round(used_kb*100.0/NULLIF(total_kb,0))::int AS pct, round(avail_kb/1048576.0,1)::float8 AS avail_gb FROM host_disk WHERE host_id=$1 AND total_kb>0 ORDER BY used_kb*1.0/NULLIF(total_kb,0) DESC LIMIT 1', [id]))[0];
-  const diskThreshold = Math.min(99, Math.max(50, (await getPolicy()).diskUsageAlertPercent || 90));
+  const policy = await getPolicy();
+  const diskThreshold = Math.min(99, Math.max(50, policy.diskUsageAlertPercent || 90));
+  // サーバーソフト（ランタイム）一覧 — EOL/最新未満/対処不要の状態付き。ホスト起点でソフトページへ辿れる導線。
+  const runtimeDisabled = new Set(policy.runtimeDisabled ?? []);
+  const runtimes = (await hostRuntimes(h.id)).filter((r) => !runtimeDisabled.has(r.product));
   const gb = (mb: number) => (mb / 1024).toFixed(1);
   const memPct = sys && sys.mem_total_mb ? Math.round((sys.mem_used_mb / sys.mem_total_mb) * 100) : null;
   const swapPct = sys && sys.swap_total_mb ? Math.round((sys.swap_used_mb / sys.swap_total_mb) * 100) : null;
@@ -131,6 +136,28 @@ export default async function HostPage({ params }: { params: Promise<{ id: strin
           })}
         </div>
       </Card>
+
+      {runtimes.length > 0 && (
+        <Card title="サーバーソフト（ランタイム・Web/DB）">
+          <p className="mb-3 text-xs text-muted">このホストで検出した PHP / Python / DB / Web サーバー等の版です。EOL（サポート終了）や最新未満は押すと詳細・更新手順・「対処不要」の登録/解除を開けます。</p>
+          <ul className="divide-y divide-line text-sm">
+            {runtimes.map((r) => (
+              <li key={r.name} className="flex flex-wrap items-center gap-2 py-2">
+                <Link href={`/hosts/${h.id}/software/${r.product}`} className="font-medium text-accent">{r.name} {r.version}</Link>
+                {r.kind && <span className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{r.kind}</span>}
+                {r.acked && (r.status === 'eol' || r.status === 'outdated') && <span title="対処不要として登録済み。上流のEOL/最新未満という事実は表示を続けますが、脆弱性の件数・アラートからは除外されています。" className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{r.status === 'eol' ? 'EOL' : `最新 ${r.latest} 未満`}（対処不要・登録済）</span>}
+                {!r.acked && r.status === 'eol' && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">EOL（サポート終了）</span>}
+                {r.status === 'distro-eol' && <span title={`上流（本家）の ${r.name} ${r.cycle} 系列は最新版未満またはEOLですが、${r.maintainedBy} が上流版番号を据え置いたままセキュリティ修正をバックポートして保守継続中（〜${r.distroEol}）。実CVEはOSアドバイザリ（USN/ALAS）経由で別途検知します。`} className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">{r.maintainedBy}が保守中（バックポート・〜{r.distroEol}）</span>}
+                {!r.acked && r.status === 'outdated' && (r.severity === 'critical'
+                  ? <span title={`最新 ${r.latest} は公式にセキュリティリリースとされています。未適用の修正があるため緊急です。`} className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">最新 {r.latest} 未満（セキュリティ）</span>
+                  : <span title={`新しい版 ${r.latest} が出ています（衛生情報。これ自体はCVE確証ではありません）。`} className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>)}
+                {r.status === 'ok' && <span className="text-[11px] text-green-600">最新</span>}
+                {r.status === 'unknown' && <span className="text-[11px] text-muted" title="このバージョンのサポート期限/最新リリース情報をまだ取得できていません（フィード反映待ち）。危険という意味ではありません。">取得待ち</span>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       <Card title="このホストの脆弱性の推移（90日・深刻度別の積み上げ）" right={<Link href={`/hosts/${h.id}/history`} className="text-xs text-accent">対処の記録</Link>}>
         <TrendChart points={hPts} resolvedTotal={Number(hResolved)} />

@@ -114,12 +114,13 @@ export default async function FindingsPage() {
                     </div>
                   ); })()}
                   {(runtimeByHost.get(h.id) ?? []).filter((r) => !runtimeDisabled.has(r.product)).map((r) => (
-                    <div key={r.name} className={`mb-1 flex flex-wrap items-center gap-2 border-l-2 pl-3 py-1 ${r.severity === 'critical' ? 'border-red-300' : r.severity === 'high' ? 'border-orange-300' : 'border-line'}`}>
+                    <div key={r.name} className={`mb-1 flex flex-wrap items-center gap-2 border-l-2 pl-3 py-1 ${r.acked ? 'border-line' : r.severity === 'critical' ? 'border-red-300' : r.severity === 'high' ? 'border-orange-300' : 'border-line'}`}>
                       <Link href={`/hosts/${h.id}/software/${r.product}`} className="font-medium text-accent">サーバーソフト：{r.name} {r.version}</Link>
                       {r.kind && <span className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{r.kind}</span>}
-                      {r.status === 'eol' && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">EOL（サポート終了）</span>}
+                      {r.acked && (r.status === 'eol' || r.status === 'outdated') && <span title="対処不要として登録済み。上流のEOL/最新未満という事実は表示を続けますが、脆弱性の件数・アラートからは除外されています。" className="rounded bg-bg px-1.5 py-0.5 text-[10px] text-muted">{r.status === 'eol' ? 'EOL' : `最新 ${r.latest} 未満`}（対処不要・登録済）</span>}
+                      {!r.acked && r.status === 'eol' && <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">EOL（サポート終了）</span>}
                       {r.status === 'distro-eol' && <span title={`上流（本家）の ${r.name} ${r.cycle} 系列は最新版未満またはEOLですが、${r.maintainedBy} が上流版番号を据え置いたままセキュリティ修正をバックポートして保守継続中（〜${r.distroEol}）。上流版への到達は設計上あり得ないため「最新未満」は誤検知になります。実CVEはOSアドバイザリ（USN/ALAS）経由で別途検知します。`} className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">{r.maintainedBy}が保守中（バックポート・〜{r.distroEol}）</span>}
-                      {r.status === 'outdated' && (r.severity === 'critical'
+                      {!r.acked && r.status === 'outdated' && (r.severity === 'critical'
                         ? <span title={`最新 ${r.latest} は公式にセキュリティリリースとされています。未適用の修正があるため緊急です。`} className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] text-white">最新 {r.latest} 未満（セキュリティ）</span>
                         : <span title={`新しい版 ${r.latest} が出ています（衛生情報。これ自体はCVE確証ではありません）。OSパッケージ導入なら実CVEはOSアドバイザリ経由で別途検知します。`} className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-800 dark:bg-orange-950 dark:text-orange-200">最新 {r.latest} 未満</span>)}
                       {r.status === 'ok' && <span className="text-[11px] text-green-600">最新</span>}
