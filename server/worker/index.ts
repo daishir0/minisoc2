@@ -522,7 +522,7 @@ async function logRetention() {
   await rollupProcPeaks();
   await q("DELETE FROM host_proc WHERE scanned_at < now() - interval '7 days'");
   await q("DELETE FROM host_sys WHERE scanned_at < now() - interval '7 days'");
-  await q("DELETE FROM host_proc_peak WHERE hour < now() - interval '400 days'");
+  await q("DELETE FROM host_proc_peak WHERE hour < now() - interval '90 days'");
   await q("DELETE FROM disk_daily WHERE day < now()::date - 400"); // storage trend: ~13 months of daily points
   await pruneLogSeen();
   await ensurePartition(new Date(Date.now() + 86400_000).toISOString().slice(0, 10));

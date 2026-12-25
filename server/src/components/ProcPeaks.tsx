@@ -9,7 +9,7 @@ import { MaskFree } from '@/components/Mask';
 interface TopP { name: string; cpu: number; rssMb: number }
 interface Point { hour: string; scannedAt: string; label: string; cpu: number; procs: number; rssMb: number; memUsedMb: number; swapUsedMb: number; top: TopP[] }
 interface Peak { index: number; label: string; scannedAt: string; cpu: number; who: string }
-interface Series { range: string; daily: boolean; ncpu: number; memTotalMb: number; points: Point[]; peak: Peak | null }
+interface Series { rangeKey: string; mode: string; bucketLabel: string; rawAvailable: boolean; ncpu: number; memTotalMb: number; points: Point[]; peak: Peak | null }
 interface AtTop { pid: number; usr: string; cmd: string; cpu: number; rssMb: number }
 interface AtEvt { kind: string; name: string; cmd: string; usr: string; at: string; durSec: number; running: boolean }
 interface AtData { when: string; detail: boolean; cpuTotal: number; ncpu: number; procs: number; top: AtTop[]; events: AtEvt[]; windowTotal: number; alerts: { severity: string; title: string }[] }
@@ -17,7 +17,8 @@ interface AtData { when: string; detail: boolean; cpuTotal: number; ncpu: number
 const COLORS = ['#2557d6', '#7c5cd6', '#0d8f82', '#d08a0b', '#d33a3a', '#5a6b7d'];
 const OTHER = '#9aa7b6';
 const RANGES: { k: string; label: string }[] = [
-  { k: '24h', label: '24時間' }, { k: '7d', label: '7日' }, { k: '30d', label: '30日' }, { k: '90d', label: '90日' }, { k: '1y', label: '1年' },
+  { k: '30m', label: '30分' }, { k: '1h', label: '1時間' }, { k: '3h', label: '3時間' }, { k: '12h', label: '12時間' },
+  { k: '24h', label: '24時間' }, { k: '7d', label: '7日' }, { k: '30d', label: '30日' },
 ];
 const fmtMB = (v: number) => (v >= 1024 ? (v / 1024).toFixed(1) + 'G' : Math.round(v) + 'M');
 const fmtTime = (iso: string) => { const d = new Date(iso); const p = (n: number) => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
@@ -115,6 +116,9 @@ const SEVC: Record<string, string> = { critical: 'bg-red-600 text-white', high: 
 
 export function ProcPeaks({ host }: { host: string }) {
   const [range, setRange] = useState('7d');
+  const [mode, setMode] = useState<'peak' | 'raw'>('peak'); // 実測(raw) / ピーク(peak)
+  const isLong = range === '7d' || range === '30d'; // no raw data beyond the 7-day detail window
+  const effMode = isLong ? 'peak' : mode; // raw auto-falls back to peak for long ranges
   const [d, setD] = useState<Series | null>(null);
   const [loading, setLoading] = useState(false);
   const [sel, setSel] = useState<number | null>(null);
@@ -124,12 +128,12 @@ export function ProcPeaks({ host }: { host: string }) {
   useEffect(() => {
     if (!host) return;
     setLoading(true); setSel(null); setAt(null);
-    fetch(`/api/procpeaks?host=${host}&range=${range}`).then((r) => r.json()).then((j: Series) => {
+    fetch(`/api/procpeaks?host=${host}&range=${range}&mode=${effMode}`).then((r) => r.json()).then((j: Series) => {
       setD(j);
       if (j.peak) pick(j.points, j.peak.index); // open the peak by default
     }).catch(() => setD(null)).finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, range]);
+  }, [host, range, effMode]);
 
   const pick = useCallback((points: Point[], i: number) => {
     const p = points[i]; if (!p) return;
@@ -164,15 +168,27 @@ export function ProcPeaks({ host }: { host: string }) {
 
   return (
     <div className="space-y-3 rounded-lg border border-line p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold">負荷の推移（重い時間をクリックで原因表示）</span>
-        <span className="text-[11px] text-muted">各時間の最も重かった瞬間を記録（長期保存）</span>
-        <span className="ml-auto inline-flex overflow-hidden rounded-full border border-line">
-          {RANGES.map((r) => (
-            <button key={r.k} type="button" onClick={() => setRange(r.k)} aria-pressed={range === r.k}
-              className={`px-3 py-1 text-xs font-semibold ${range === r.k ? 'bg-accent text-white dark:text-black' : 'text-muted hover:text-fg'}`}>{r.label}</button>
-          ))}
-        </span>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold">負荷の推移（重い時間をクリックで原因表示）</span>
+          {d && <span className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted">{effMode === 'raw' ? '実測' : 'ピーク'}・{d.bucketLabel}</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="flex flex-wrap gap-1">
+            {RANGES.map((r) => (
+              <button key={r.k} type="button" onClick={() => setRange(r.k)} aria-pressed={range === r.k}
+                className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${range === r.k ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted hover:text-fg'}`}>{r.label}</button>
+            ))}
+          </span>
+          <span className="flex items-center gap-1 sm:ml-auto" title={isLong ? '実測（生データ）は7日以内のみ。長い期間はピークで表示します。' : undefined}>
+            <span className="text-[11px] text-muted">表示:</span>
+            <button type="button" onClick={() => setMode('raw')} disabled={isLong} aria-pressed={effMode === 'raw'}
+              className={`rounded-full border px-2.5 py-1 text-xs font-semibold disabled:opacity-40 ${effMode === 'raw' ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted hover:text-fg'}`}>実測</button>
+            <button type="button" onClick={() => setMode('peak')} aria-pressed={effMode === 'peak'}
+              className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${effMode === 'peak' ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted hover:text-fg'}`}>ピーク</button>
+          </span>
+        </div>
+        <p className="text-[11px] text-muted">{effMode === 'raw' ? '実測：毎分の実際の負荷。静かな時間も含め上下がそのまま見えます（7日以内）。' : 'ピーク：各区切りで最も重かった瞬間。期間が長いほど区切りを粗く取り、スパイクを見逃しません。'}</p>
       </div>
 
       {d?.peak && points.length > 0 && (
