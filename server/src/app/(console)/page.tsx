@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { Masked, MaskFree } from '@/components/Mask';
-import { Timeline } from '@/components/Timeline';
 import { TrendChart } from '@/components/TrendChart';
 import { Card, SEV_LABEL, ago } from '@/components/ui';
 import { FleetOps } from '@/components/FleetOps';
@@ -9,7 +8,7 @@ import { getMail, getPolicy, getSetting } from '@/lib/settings';
 import { sevInSql } from '@/lib/severity';
 import { EXPOSURE } from '@/lib/systemmeta';
 import { listTasks, openDetections } from '@/lib/tasks';
-import { timeline } from '@/lib/timeline';
+import { feedOverview } from '@/lib/feedcatalog';
 import { BUCKET_LABEL } from '@/lib/risk';
 import { dismissOnboarding } from './actions';
 
@@ -69,7 +68,15 @@ export default async function Home() {
   if (!trendPts.length || trendPts[trendPts.length - 1].day !== today) {
     trendPts.push({ day: today, kev: Number(liveNow.kev), critical: Number(liveNow.critical), high: Number(liveNow.high), medium: Number(liveNow.medium), low: Number(liveNow.low), live: true } as (typeof trendPts)[number] & { live: boolean });
   }
-  const changes = await timeline({ days: 7, importantOnly: true });
+  // 下段左: vulnerability feeds, most-recently-fetched first (null last_success = 未取得, sorts last).
+  const feeds = (await feedOverview())
+    .sort((a, b) => (b.lastIngest ? b.lastIngest.getTime() : 0) - (a.lastIngest ? a.lastIngest.getTime() : 0))
+    .slice(0, 8);
+  // 下段右: most recent host collections (one row per report, newest first).
+  const recentReports = await q<{ host: string; kind: string; received_at: Date; package_count: number; errs: number | null }>(
+    `SELECT h.name AS host, h.kind, r.received_at, r.package_count, jsonb_array_length(r.errors) AS errs
+     FROM reports r JOIN hosts h ON h.id=r.host_id ORDER BY r.received_at DESC LIMIT 7`);
+  const DAY_MS = 86400_000;
   const mail = await getMail();
   const onboarding = await getSetting<{ dismissed: boolean }>('onboarding', { dismissed: false });
   const steps = [
@@ -188,8 +195,36 @@ export default async function Home() {
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="最近の変化（7日・重要なもの）" right={<Link href="/changes" className="text-xs text-accent">履歴</Link>}>
-          <Timeline groups={changes} days={7} />
+        {/* 下段左: 脆弱性情報の取得履歴 — are we fetching the latest threat intel, and when? */}
+        <Card title="脆弱性情報の最近の取得履歴" right={<Link href="/feeds" className="text-xs text-accent">取り込みデータ →</Link>}>
+          <ul className="divide-y divide-line text-sm">
+            {feeds.map((f) => {
+              const stale = f.lastIngest ? (Date.now() - f.lastIngest.getTime() > 2 * DAY_MS) : false;
+              return (
+                <li key={f.key} className="flex items-center gap-2 py-2">
+                  <span className="min-w-0 flex-1 truncate font-medium">{f.label}</span>
+                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted">{f.count ? f.count.toLocaleString() + '件' : '—'}</span>
+                  <span className={`w-16 shrink-0 text-right text-xs ${stale ? 'text-amber-600' : 'text-muted'}`}>{f.lastIngest ? ago(f.lastIngest) : '未取得'}</span>
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${f.lastIngest ? (stale ? 'bg-amber-500' : 'bg-emerald-500') : 'bg-slate-400'}`} title={f.lastIngest ? (stale ? '取得が滞っています' : '取得成功') : '未取得'} />
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+        {/* 下段右: ホストからの収集履歴 — which hosts reported, when, and any collection errors? */}
+        <Card title="ホストからの最近の収集履歴" right={<Link href="/findings" className="text-xs text-accent">ホスト →</Link>}>
+          {recentReports.length === 0 ? <p className="text-sm text-muted">まだ収集履歴はありません。</p> : (
+            <ul className="divide-y divide-line text-sm">
+              {recentReports.map((r, i) => (
+                <li key={i} className="flex items-center gap-2 py-2">
+                  <span className="min-w-0 flex-1 truncate font-medium"><Masked kind="host">{r.host}</Masked>{r.kind === 'pull' && <span className="ml-1 rounded border border-line px-1 text-[10px] text-muted">プル</span>}</span>
+                  <span className="shrink-0 font-mono text-xs tabular-nums text-muted">{r.package_count.toLocaleString()} pkg</span>
+                  {Number(r.errs) > 0 && <span className="shrink-0 rounded-full bg-red-100 px-1.5 text-[10px] font-semibold text-red-700 dark:bg-red-950 dark:text-red-200" title="収集エラー">!{r.errs}</span>}
+                  <span className="w-16 shrink-0 text-right text-xs text-muted">{ago(r.received_at)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       </div>
     </>
