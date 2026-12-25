@@ -138,14 +138,27 @@ export function ProcPeaks({ host }: { host: string }) {
   }, [host]);
 
   const points = d?.points ?? [];
+  // CPU is shown as "% of capacity" (summed %CPU ÷ cores) so it uses the SAME 0–100% scale as the ホスト
+  // 俯瞰 (/hosts). Each process band is its share of capacity; a point's stack is clamped to 100% (full),
+  // matching the fleet chart. When cores are unknown we fall back to raw summed %CPU.
+  const cap = d?.ncpu ? d.ncpu * 100 : 0;
   const cpuSeries = buildStack(points, 'cpu', (p) => p.cpu);
+  if (cap) {
+    for (const s of cpuSeries) s.vals = s.vals.map((v) => (v / cap) * 100);
+    points.forEach((_, i) => {
+      const tot = cpuSeries.reduce((a, s) => a + s.vals[i], 0);
+      if (tot > 100) for (const s of cpuSeries) s.vals[i] = (s.vals[i] * 100) / tot; // clamp a full-capacity spike to 100%
+    });
+  }
   // Memory = TRUE used RAM + swap (from host_sys), not summed RSS — RSS double-counts shared memory. The
   // per-process RSS breakdown is still available in the culprit panel on click.
   const memSeries = [
     { name: '実使用RAM', color: '#2557d6', vals: points.map((p) => p.memUsedMb) },
     { name: 'スワップ', color: '#d33a3a', vals: points.map((p) => p.swapUsedMb) },
   ];
-  const cpuLimit = d?.ncpu ? { value: d.ncpu * 100, label: `上限 ${d.ncpu}×100%` } : undefined;
+  const cpuLimit = cap ? { value: 100, label: `上限 100%（${d!.ncpu}コア）` } : undefined;
+  const peakPct = d?.peak ? (cap ? Math.min(100, Math.round((d.peak.cpu / cap) * 100)) : d.peak.cpu) : 0;
+  const peakFull = !!(d?.peak && cap && d.peak.cpu >= cap);
   const memLimit = d?.memTotalMb ? { value: d.memTotalMb, label: `物理RAM ${fmtMB(d.memTotalMb)}` } : undefined;
   const selP = sel != null ? points[sel] : null;
 
@@ -165,7 +178,7 @@ export function ProcPeaks({ host }: { host: string }) {
       {d?.peak && points.length > 0 && (
         <button type="button" onClick={() => pick(points, d.peak!.index)}
           className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-left text-sm hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40">
-          <span>🔺 この期間のピーク：<b className="text-red-600">{d.peak.label}</b>　CPU <b className="text-red-600">{d.peak.cpu}%</b>{cpuLimit ? `（上限 ${cpuLimit.value}%）` : ''}　主因 <b>{d.peak.who}</b></span>
+          <span>🔺 この期間のピーク：<b className="text-red-600">{d.peak.label}</b>　CPU <b className="text-red-600">{peakPct}%</b>{cap ? `（容量比${peakFull ? '・全コア占有' : ''}）` : ''}　主因 <b>{d.peak.who}</b></span>
           <span className="ml-auto text-[11px] text-accent">その瞬間へ →</span>
         </button>
       )}
@@ -173,7 +186,7 @@ export function ProcPeaks({ host }: { host: string }) {
       {loading ? <p className="py-6 text-center text-xs text-muted">読み込み中…</p> : (
         <>
           <div>
-            <div className="mb-1 flex flex-wrap items-baseline gap-x-2"><span className="text-xs font-semibold">CPU（プロセス別・積み上げ ％）</span>{cpuLimit && <span className="text-[11px] text-muted">{cpuLimit.label}</span>}</div>
+            <div className="mb-1 flex flex-wrap items-baseline gap-x-2"><span className="text-xs font-semibold">CPU（容量比 ％・プロセス別の積み上げ）</span>{cpuLimit && <span className="text-[11px] text-muted">{cpuLimit.label}・コア数で正規化（ホスト俯瞰と同じ物差し）</span>}</div>
             <Chart points={points} series={cpuSeries} h={160} unit="%" limit={cpuLimit} sel={sel} onPick={(i) => pick(points, i)} />
             <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted">{cpuSeries.map((s, i) => <span key={i} className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} />{s.name}</span>)}</div>
           </div>
