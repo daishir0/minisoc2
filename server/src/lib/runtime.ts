@@ -208,10 +208,15 @@ export async function hostRuntimes(hostId: string): Promise<RuntimePosture[]> {
     const kind = (p.sources ?? []).find((s) => s && s !== 'cli') ?? ''; // PHP SAPI (mod_php/php-fpm) etc.
     const rows = await q<{ cycle: string; latest: string; eol: string; security: boolean }>('SELECT cycle, latest, eol, security FROM runtime_releases WHERE product=$1', [product]);
     const pos = posture(p.name, product, p.version, rows, kind);
-    // Upstream EOL but the distro backports it → informational, not critical (no separate RUNTIME-EOL
-    // finding is raised because match.ts only acts on status 'eol'/'outdated'). Real CVEs for this package
-    // still come through the OS-advisory path.
-    if (pos.status === 'eol' && ds) out.push({ ...pos, status: 'distro-eol', severity: 'low', maintainedBy: ds.label, distroEol: ds.eol });
+    // Distro-backported: the OS pins the upstream version and backports security fixes into its own
+    // revision (e.g. Ubuntu apache2 2.4.52-1ubuntuX.Y, AL python 3.9.*), so it NEVER reaches the upstream
+    // "latest" and NEVER leaves upstream-EOL by version number. Both the 'eol' (past upstream EOL) and
+    // 'outdated' (behind upstream latest) heuristics are then permanent false positives — the user cannot
+    // upgrade past what the distro ships. Collapse both to an informational 'distro-eol' when the host is
+    // OS-package-managed AND its distro is in support; match.ts raises no finding (it only acts on
+    // 'eol'/'outdated'). Real unpatched CVEs for this package still surface via the OS-advisory path
+    // (USN/ALAS → host_os_advisories/OSV), so nothing is hidden.
+    if ((pos.status === 'eol' || pos.status === 'outdated') && ds) out.push({ ...pos, status: 'distro-eol', severity: 'low', maintainedBy: ds.label, distroEol: ds.eol });
     else out.push(pos);
   }
   return out;
