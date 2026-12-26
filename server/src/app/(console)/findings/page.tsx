@@ -93,8 +93,8 @@ export default async function FindingsPage() {
             const os = osByHost.get(h.id);
             const envList = envByHost.get(h.id) ?? [];
             return (
-              <details key={h.id} data-host={h.id} className={`rounded-lg border ${Number(h.hot) > 0 ? 'border-red-300 bg-red-50' : 'border-line bg-panel'} ${h.disabled ? 'opacity-60' : ''}`}>
-                <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-3 text-sm [&::-webkit-details-marker]:hidden">
+              <details key={h.id} data-host={h.id} className={`rounded-lg border bg-panel ${Number(h.hot) > 0 ? 'border-red-300' : 'border-line'} ${h.disabled ? 'opacity-60' : ''}`}>
+                <summary className={`flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-t-lg px-3 py-3 text-sm [&::-webkit-details-marker]:hidden ${Number(h.hot) > 0 ? 'bg-red-50' : ''}`}>
                   <span className="tri shrink-0 text-xs text-muted" aria-hidden="true">▶</span>
                   <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${dot(h)}`} title={h.disabled ? '無効' : h.stale_alerted ? '報告停止' : '報告中'} />
                   <Link href={`/hosts/${h.id}`} className="font-medium text-accent"><Masked kind="host">{h.name}</Masked></Link>
