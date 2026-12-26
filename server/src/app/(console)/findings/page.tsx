@@ -11,6 +11,7 @@ import { ExploreTabs } from '@/components/ExploreTabs';
 import { hostRuntimes } from '@/lib/runtime';
 import { projectNodes, nodeLabel } from '@/lib/projectnode';
 import { getPolicy } from '@/lib/settings';
+import { sevInSql } from '@/lib/severity';
 
 // 脅威 ▸ 脆弱性: per-host vulnerability tree — each host expands to its OS, server software, shared runtime
 // envs and registered projects with open KEV/緊急/高 counts, each linking to its remediation (system) page.
@@ -19,22 +20,29 @@ import { getPolicy } from '@/lib/settings';
 const isNodeStack = (stack: string): boolean => /Next\.js|Expo|React Native|Node\.js|React|Vue|Express/.test(stack);
 
 export default async function FindingsPage() {
+  // Row highlight follows the surfacing setting (screenLevel): a row is "hot" (red) when it has any finding
+  // the setting surfaces = KEV or severity ≥ screenLevel — the same rule as the 脆弱性 nav badge. Not hardcoded
+  // to KEV+critical, so raising/lowering 対応ライン changes which rows go red.
+  const policy = await getPolicy();
+  const SEV = sevInSql(policy.screenLevel); // safe literal list, e.g. 'critical' or 'critical','high'
   const hosts = await q<{
     id: string; name: string; hostname: string; kind: string; os_name: string; os_version: string; agent_version: string;
-    last_seen_at: Date | null; ws_seen_at: Date | null; stale_alerted: boolean; disabled: boolean; c: string; k: string; total: string; errs: number | null; cand: string;
+    last_seen_at: Date | null; ws_seen_at: Date | null; stale_alerted: boolean; disabled: boolean; c: string; k: string; total: string; hot: string; errs: number | null; cand: string;
   }>(
     `SELECT h.id, h.name, h.hostname, h.kind, h.os_name, h.os_version, h.agent_version, h.last_seen_at, h.ws_seen_at, h.stale_alerted, h.disabled,
        count(f.id) FILTER (WHERE NOT f.kev AND f.severity='critical') AS c,
        count(f.id) FILTER (WHERE f.kev) AS k, count(f.id) AS total,
+       count(f.id) FILTER (WHERE f.kev OR f.severity IN (${SEV})) AS hot,
        (SELECT jsonb_array_length(errors) FROM reports r WHERE r.host_id=h.id ORDER BY received_at DESC LIMIT 1) AS errs,
        (SELECT count(*) FROM systems s WHERE s.host_id=h.id AND s.origin='auto' AND s.root<>'__os__') AS cand
      FROM hosts h LEFT JOIN findings f ON f.host_id=h.id AND f.status='open'
      GROUP BY h.id ORDER BY h.name`,
   );
-  const projects = await q<{ id: number; host_id: string; name: string; root: string; exposure: string; criticality: string; ignored: boolean; stack: string; stack_version: string; k: string; c: string; hi: string; total: string; pkgs: string }>(
+  const projects = await q<{ id: number; host_id: string; name: string; root: string; exposure: string; criticality: string; ignored: boolean; stack: string; stack_version: string; k: string; c: string; hi: string; total: string; hot: string; pkgs: string }>(
     `SELECT s.id, s.host_id, s.name, s.root, s.exposure, s.criticality, s.ignored, s.stack, s.stack_version,
        count(f.id) FILTER (WHERE f.kev) AS k, count(f.id) FILTER (WHERE NOT f.kev AND f.severity='critical') AS c,
        count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total,
+       count(f.id) FILTER (WHERE f.kev OR f.severity IN (${SEV})) AS hot,
        (SELECT count(*) FROM host_packages p WHERE p.host_id=s.host_id AND s.root = ANY(p.systems) AND p.ecosystem <> 'node-engine') AS pkgs
      FROM systems s LEFT JOIN findings f ON f.host_id=s.host_id AND f.status='open' AND s.root = ANY(f.systems)
      WHERE s.origin='manual' AND s.root <> '__os__'
@@ -42,20 +50,22 @@ export default async function FindingsPage() {
   );
   const projByHost = new Map<string, typeof projects>();
   for (const p of projects) projByHost.set(p.host_id, [...(projByHost.get(p.host_id) ?? []), p]);
-  const osRows = await q<{ host_id: string; sid: number; k: string; c: string; hi: string; total: string }>(
+  const osRows = await q<{ host_id: string; sid: number; k: string; c: string; hi: string; total: string; hot: string }>(
     `SELECT s.host_id, s.id AS sid,
        count(f.id) FILTER (WHERE f.kev) AS k, count(f.id) FILTER (WHERE NOT f.kev AND f.severity='critical') AS c,
-       count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total
+       count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total,
+       count(f.id) FILTER (WHERE f.kev OR f.severity IN (${SEV})) AS hot
      FROM systems s LEFT JOIN findings f ON f.host_id=s.host_id AND '__os__' = ANY(f.systems) AND f.status='open'
      WHERE s.root='__os__' GROUP BY s.id`);
   const osByHost = new Map(osRows.map((r) => [r.host_id, r]));
   const runtimeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await hostRuntimes(h.id)] as const)));
-  const runtimeDisabled = new Set((await getPolicy()).runtimeDisabled ?? []);
+  const runtimeDisabled = new Set(policy.runtimeDisabled ?? []);
   const nodeByHost = new Map(await Promise.all(hosts.map(async (h) => [h.id, await projectNodes(h.id)] as const)));
-  const envs = await q<{ id: number; host_id: string; name: string; root: string; k: string; c: string; hi: string; total: string }>(
+  const envs = await q<{ id: number; host_id: string; name: string; root: string; k: string; c: string; hi: string; total: string; hot: string }>(
     `SELECT s.id, s.host_id, s.name, s.root,
        count(f.id) FILTER (WHERE f.kev) AS k, count(f.id) FILTER (WHERE NOT f.kev AND f.severity='critical') AS c,
-       count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total
+       count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total,
+       count(f.id) FILTER (WHERE f.kev OR f.severity IN (${SEV})) AS hot
      FROM systems s
      JOIN (SELECT DISTINCT host_id, runtime_root FROM host_services WHERE runtime_root IS NOT NULL) rt ON rt.host_id=s.host_id AND rt.runtime_root=s.root
      LEFT JOIN findings f ON f.host_id=s.host_id AND s.root = ANY(f.systems) AND f.status='open'
@@ -83,7 +93,7 @@ export default async function FindingsPage() {
             const os = osByHost.get(h.id);
             const envList = envByHost.get(h.id) ?? [];
             return (
-              <details key={h.id} data-host={h.id} className={`rounded-lg border border-line bg-panel ${h.disabled ? 'opacity-60' : ''}`}>
+              <details key={h.id} data-host={h.id} className={`rounded-lg border ${Number(h.hot) > 0 ? 'border-red-300 bg-red-50' : 'border-line bg-panel'} ${h.disabled ? 'opacity-60' : ''}`}>
                 <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-3 text-sm [&::-webkit-details-marker]:hidden">
                   <span className="tri shrink-0 text-xs text-muted" aria-hidden="true">▶</span>
                   <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${dot(h)}`} title={h.disabled ? '無効' : h.stale_alerted ? '報告停止' : '報告中'} />
@@ -100,8 +110,8 @@ export default async function FindingsPage() {
                   </span>
                 </summary>
                 <div className="border-t border-line py-2 pl-7 pr-3 text-sm">
-                  {os && (() => { const n = Number(os.k) + Number(os.c) + Number(os.hi); return (
-                    <div className={`mb-1 flex flex-wrap items-center gap-2 border-l-2 ${n ? 'border-red-300' : 'border-green-300'} pl-3 py-1`}>
+                  {os && (() => { const n = Number(os.k) + Number(os.c) + Number(os.hi); const hot = Number(os.hot) > 0; return (
+                    <div className={`mb-1 flex flex-wrap items-center gap-2 pl-3 py-1 ${hot ? 'border-l-4 border-red-500 bg-red-50' : `border-l-2 ${n ? 'border-red-300' : 'border-green-300'}`}`}>
                       <Link href={os.sid ? `/systems/${os.sid}` : `/hosts/${h.id}`} className="font-medium text-accent">OS（ホスト全体）</Link>
                       <span className="text-xs text-muted">kernel・glibc・openssl 等</span>
                       <span className="ml-auto flex items-center gap-3 text-xs">
@@ -128,7 +138,7 @@ export default async function FindingsPage() {
                     </div>
                   ))}
                   {envList.filter((e) => Number(e.k) + Number(e.c) + Number(e.hi) > 0).map((e) => (
-                    <div key={e.id} className="mb-1 flex flex-wrap items-center gap-2 border-l-2 border-indigo-300 pl-3 py-1">
+                    <div key={e.id} className={`mb-1 flex flex-wrap items-center gap-2 pl-3 py-1 ${Number(e.hot) > 0 ? 'border-l-4 border-red-500 bg-red-50' : 'border-l-2 border-indigo-300'}`}>
                       <Link href={`/systems/${e.id}`} className="font-medium text-accent">実行環境：<Masked kind="system">{e.name}</Masked></Link>
                       <span className="text-xs text-muted">共有ランタイム（複数プロジェクトで使用）</span>
                       <span className="ml-auto flex items-center gap-3 text-xs">
@@ -143,7 +153,7 @@ export default async function FindingsPage() {
                   ) : (
                     <ul className="border-l-2 border-line">
                       {projs.map((p) => (
-                        <li key={p.id} className="flex flex-col gap-1 py-1.5 pl-3 sm:flex-row sm:items-center sm:gap-2">
+                        <li key={p.id} className={`flex flex-col gap-1 py-1.5 pl-3 sm:flex-row sm:items-center sm:gap-2 ${Number(p.hot) > 0 ? 'border-l-4 border-red-500 bg-red-50' : ''}`}>
                           <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                             <span className="text-muted" aria-hidden="true">└</span>
                             <Link href={`/systems/${p.id}`} className="font-medium text-accent"><Masked kind="system">{p.name}</Masked></Link>
