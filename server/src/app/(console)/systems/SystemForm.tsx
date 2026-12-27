@@ -1,4 +1,4 @@
-import { CRITICALITY, EXPOSURE } from '@/lib/systemmeta';
+import { CRITICALITY, EXPOSURE, ENVIRONMENT } from '@/lib/systemmeta';
 import { Masked } from '@/components/Mask';
 import { saveSystem } from '../actions';
 
@@ -8,6 +8,7 @@ export interface SystemFormValues {
   root?: string;
   name?: string;
   exposure?: string;
+  environment?: string;
   criticality?: string;
   url?: string;
   owner?: string;
@@ -50,6 +51,11 @@ export function SystemForm({ v, hosts }: { v: SystemFormValues; hosts?: { id: st
       <Row label="公開区分" hint="外部に公開しているシステムは、優先して対応すべき対象として上位に表示します。">
         <select name="exposure" className="input" defaultValue={v.exposure ?? 'unknown'}>
           {Object.entries(EXPOSURE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      </Row>
+      <Row label="環境区分" hint="表示・分類用のラベルです（検知やスコアには影響しません）。">
+        <select name="environment" className="input" defaultValue={v.environment ?? 'unknown'}>
+          {Object.entries(ENVIRONMENT).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
       </Row>
       <Row label="重要度">

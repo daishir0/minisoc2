@@ -757,10 +757,11 @@ export async function saveSystem(fd: FormData): Promise<void> {
   const pick = (k: string, allowed: string[], d: string) => (allowed.includes(str(k)) ? str(k) : d);
   const attrs = [
     str('name', 200) || 'unnamed',
-    pick('exposure', ['public', 'internal', 'dev', 'unknown'], 'unknown'),
+    pick('exposure', ['public', 'internal', 'unknown'], 'unknown'),
     pick('criticality', ['high', 'normal', 'low'], 'normal'),
     str('url', 500), str('owner', 200), str('stack', 200), str('note', 2000),
     fd.get('monitored') !== 'on',
+    pick('environment', ['prod', 'stag', 'dev', 'unknown'], 'unknown'), // display-only label
   ];
   let hostId: string;
   let sysId = id;
@@ -768,7 +769,7 @@ export async function saveSystem(fd: FormData): Promise<void> {
     // Saving via this form registers the project. If it was still auto-detected, reset its baseline
     // so its first evaluation summarises existing findings once instead of alerting each one.
     const r = await q<{ host_id: string }>(
-      `UPDATE systems SET name=$2, exposure=$3, criticality=$4, url=$5, owner=$6, stack=$7, note=$8, ignored=$9,
+      `UPDATE systems SET name=$2, exposure=$3, criticality=$4, url=$5, owner=$6, stack=$7, note=$8, ignored=$9, environment=$10,
          origin='manual', baselined = CASE WHEN origin='auto' THEN false ELSE baselined END
        WHERE id=$1 RETURNING host_id`,
       [id, ...attrs],
@@ -784,10 +785,10 @@ export async function saveSystem(fd: FormData): Promise<void> {
     const root = str('root', 1000).replace(/[\\/]+$/, '');
     if (!/^[0-9a-f-]{36}$/.test(hostId) || !/^(\/|[A-Za-z]:\\)/.test(root)) return;
     const r = await q<{ id: number }>(
-      `INSERT INTO systems(host_id, root, name, exposure, criticality, url, owner, stack, note, ignored, origin, baselined)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'manual',false)
+      `INSERT INTO systems(host_id, root, name, exposure, criticality, url, owner, stack, note, ignored, environment, origin, baselined)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'manual',false)
        ON CONFLICT (host_id, root) DO UPDATE SET origin='manual', name=EXCLUDED.name, exposure=EXCLUDED.exposure, criticality=EXCLUDED.criticality,
-         url=EXCLUDED.url, owner=EXCLUDED.owner, stack=EXCLUDED.stack, note=EXCLUDED.note, ignored=EXCLUDED.ignored,
+         url=EXCLUDED.url, owner=EXCLUDED.owner, stack=EXCLUDED.stack, note=EXCLUDED.note, ignored=EXCLUDED.ignored, environment=EXCLUDED.environment,
          baselined = CASE WHEN systems.origin='auto' THEN false ELSE systems.baselined END
        RETURNING id`,
       [hostId, root, ...attrs],

@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic';
 export default async function SystemSettingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const s = await q1<{
-    id: number; host_id: string; host: string; root: string; name: string; ignored: boolean; origin: string; exposure: string; criticality: string; split: boolean;
+    id: number; host_id: string; host: string; root: string; name: string; ignored: boolean; origin: string; exposure: string; environment: string; criticality: string; split: boolean;
     url: string; owner: string; stack: string; stack_version: string; note: string; first_seen: Date; last_seen: Date;
   }>('SELECT s.*, h.name AS host FROM systems s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1', [Number(id) || 0]);
   if (!s) notFound();

@@ -1,5 +1,7 @@
 // Labels and detection helpers for system attributes.
-export const EXPOSURE: Record<string, string> = { public: '外部公開', internal: '社内・内部', dev: '開発・検証', unknown: '未設定' };
+export const EXPOSURE: Record<string, string> = { public: '外部公開', internal: '非公開', unknown: '未設定' };
+// Lifecycle environment — display/classification label only; NOT wired to detection, scoring, filtering or SBOM.
+export const ENVIRONMENT: Record<string, string> = { prod: '本番 (prod)', stag: 'ステージング (stag)', dev: '開発 (dev)', unknown: '未設定' };
 export const CRITICALITY: Record<string, string> = { high: '重要度 高', normal: '重要度 中', low: '重要度 低' };
 
 // Package names that identify a framework/application, checked in order.
