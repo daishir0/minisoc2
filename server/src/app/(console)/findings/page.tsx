@@ -2,7 +2,8 @@ import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
 import Link from 'next/link';
 import { Masked } from '@/components/Mask';
 import { Card, ago } from '@/components/ui';
-import { CRITICALITY, ENVIRONMENT, EXPOSURE } from '@/lib/systemmeta';
+import { CRITICALITY, EXPOSURE } from '@/lib/systemmeta';
+import { EnvTag } from '@/components/EnvTag';
 import { q } from '@/lib/db';
 import { TreeState } from '@/components/TreeState';
 import { ConfirmCollect } from '@/components/ConfirmCollect';
@@ -18,13 +19,6 @@ import { sevInSql } from '@/lib/severity';
 // This is the 脅威 section's landing. The cross-host filterable list + CSV live one level down at
 // /findings/list (deep-link target for e-mail / search / watched CVEs / per-host tiles).
 const isNodeStack = (stack: string): boolean => /Next\.js|Expo|React Native|Node\.js|React|Vue|Express/.test(stack);
-
-// Lifecycle environment tag colours (display only). 'unknown' has no entry, so no tag is shown.
-const ENV_TAG: Record<string, string> = {
-  prod: 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900',
-  stag: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200',
-  dev: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
-};
 
 export default async function FindingsPage() {
   // Row highlight follows the surfacing setting (screenLevel): a row is "hot" (red) when it has any finding
@@ -45,8 +39,8 @@ export default async function FindingsPage() {
      FROM hosts h LEFT JOIN findings f ON f.host_id=h.id AND f.status='open'
      GROUP BY h.id ORDER BY h.name`,
   );
-  const projects = await q<{ id: number; host_id: string; name: string; root: string; exposure: string; environment: string; criticality: string; ignored: boolean; stack: string; stack_version: string; k: string; c: string; hi: string; total: string; hot: string; pkgs: string }>(
-    `SELECT s.id, s.host_id, s.name, s.root, s.exposure, s.environment, s.criticality, s.ignored, s.stack, s.stack_version,
+  const projects = await q<{ id: number; host_id: string; name: string; root: string; exposure: string; environment: string; url: string; criticality: string; ignored: boolean; stack: string; stack_version: string; k: string; c: string; hi: string; total: string; hot: string; pkgs: string }>(
+    `SELECT s.id, s.host_id, s.name, s.root, s.exposure, s.environment, s.url, s.criticality, s.ignored, s.stack, s.stack_version,
        count(f.id) FILTER (WHERE f.kev) AS k, count(f.id) FILTER (WHERE NOT f.kev AND f.severity='critical') AS c,
        count(f.id) FILTER (WHERE NOT f.kev AND f.severity='high') AS hi, count(f.id) AS total,
        count(f.id) FILTER (WHERE f.kev OR f.severity IN (${SEV})) AS hot,
@@ -166,7 +160,7 @@ export default async function FindingsPage() {
                             <Link href={`/systems/${p.id}`} className="font-medium text-accent"><Masked kind="system">{p.name}</Masked></Link>
                             {p.exposure === 'public' && <span className="rounded bg-red-100 px-1.5 text-[11px] text-red-700 dark:bg-red-950 dark:text-red-200">{EXPOSURE.public}</span>}
                             {p.exposure !== 'public' && p.exposure !== 'unknown' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{EXPOSURE[p.exposure]}</span>}
-                            {ENV_TAG[p.environment] && <span title={ENVIRONMENT[p.environment]} className={`rounded px-1.5 text-[11px] ${ENV_TAG[p.environment]}`}>{p.environment}</span>}
+                            <EnvTag env={p.environment} url={p.url} />
                             {p.criticality !== 'normal' && <span className="rounded bg-bg px-1.5 text-[11px] text-muted">{CRITICALITY[p.criticality]}</span>}
                             <StackBadge stack={p.stack} version={p.stack_version} />
                             {(() => {

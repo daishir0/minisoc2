@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Masked } from '@/components/Mask';
+import { EnvTag } from '@/components/EnvTag';
 import { Card, Kev, Sev, vulnLink } from '@/components/ui';
 import { q, q1 } from '@/lib/db';
 import { STACK_KEYS, detectStack } from '@/lib/systemmeta';
@@ -17,7 +18,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
   const { id } = await params;
   const { saved, hist } = await searchParams;
   const s = await q1<{
-    id: number; host_id: string; host: string; root: string; name: string; ignored: boolean; origin: string; exposure: string; criticality: string;
+    id: number; host_id: string; host: string; root: string; name: string; ignored: boolean; origin: string; exposure: string; environment: string; criticality: string;
     url: string; owner: string; stack: string; stack_version: string; note: string; first_seen: Date; last_seen: Date;
   }>('SELECT s.*, h.name AS host FROM systems s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1', [Number(id) || 0]);
   if (!s) notFound();
@@ -88,6 +89,7 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
           <span title={nodeLab.title} className="rounded bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">{nodeLab.text}</span>}
         {s.ignored && <span className="rounded bg-slate-500 px-2 py-0.5 text-xs text-white">除外中</span>}
         <span className="text-sm text-muted"><Masked kind="host">{s.host}</Masked> · {s.root === '__os__' ? 'OSのパッケージマネージャ' : <span className="break-all font-mono"><Masked kind="path">{s.root}</Masked></span>}</span>
+        <EnvTag env={s.environment} url={s.url} className="px-2 py-0.5 text-xs" />
         <div className="ml-auto flex items-center gap-2">
           <Link href={`/systems/${s.id}/settings`} className="btn-ghost text-xs">⚙️ 設定</Link>
           <ConfirmCollect hostId={s.host_id} pull={hinfo?.kind === 'pull'} online={wsOnline} lastSeenAt={hinfo?.last_seen_at ? new Date(hinfo.last_seen_at).toISOString() : null} label="このホストを今すぐ収集" />
