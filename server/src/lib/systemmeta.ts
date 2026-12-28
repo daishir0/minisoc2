@@ -2,6 +2,10 @@
 export const EXPOSURE: Record<string, string> = { public: '外部公開', internal: '非公開', unknown: '未設定' };
 // Lifecycle environment — display/classification label only; NOT wired to detection, scoring, filtering or SBOM.
 export const ENVIRONMENT: Record<string, string> = { prod: '本番 (prod)', stag: 'ステージング (stag)', dev: '開発 (dev)', unknown: '未設定' };
+// A project URL is optional; when present it must be an absolute http(s) URL (it is rendered as a link).
+export function validSystemUrl(u: string): boolean {
+  return u === '' || (u.length <= 500 && /^https?:\/\/[^\s/]+(\/\S*)?$/i.test(u));
+}
 export const CRITICALITY: Record<string, string> = { high: '重要度 高', normal: '重要度 中', low: '重要度 低' };
 
 // Package names that identify a framework/application, checked in order.

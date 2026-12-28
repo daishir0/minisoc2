@@ -13,6 +13,7 @@ import { q, q1 } from '@/lib/db';
 import { sendMail } from '@/lib/mail';
 import { randomToken, sha256hex } from '@/lib/secrets';
 import { VEX_JUSTIFICATIONS } from '@/lib/vex';
+import { validSystemUrl } from '@/lib/systemmeta';
 import { parseTaskKey } from '@/lib/tasks';
 import { encryptPassword, getMail, getPolicy, setSetting, getSetting, getIntegrations, type Integrations, type IntegrationKey, type MailSettings, type PolicySettings } from '@/lib/settings';
 import { validateIntegration, type KeyCheck } from '@/lib/integrations';
@@ -836,6 +837,52 @@ export async function deleteSystem(fd: FormData): Promise<void> {
   if (r[0]) await q('UPDATE hosts SET needs_match=true WHERE id=$1', [r[0].host_id]);
   revalidatePath('/systems');
   redirect('/systems');
+}
+
+// Bulk edit of the classification attributes (資産 ▸ 一括設定), registered projects only. Only the fields present on a change are
+// written; nothing else about the project (root, origin, baseline) is touched. All-or-nothing on validation.
+export interface SystemBulkChange { id: number; exposure?: string; environment?: string; criticality?: string; url?: string }
+const BULK_ALLOWED: Record<'exposure' | 'environment' | 'criticality', string[]> = {
+  exposure: ['public', 'internal', 'unknown'], environment: ['prod', 'stag', 'dev', 'unknown'], criticality: ['high', 'normal', 'low'],
+};
+export async function saveSystemsBulk(changes: SystemBulkChange[]): Promise<{ saved: number; error?: string }> {
+  await requireUser();
+  if (!Array.isArray(changes) || changes.length > 2000) return { saved: 0, error: '変更が多すぎます' };
+  const clean: { id: number; exposure: string | null; environment: string | null; criticality: string | null; url: string | null }[] = [];
+  for (const c of changes) {
+    const id = Number(c?.id);
+    if (!Number.isInteger(id) || id <= 0) return { saved: 0, error: '不正な指定です' };
+    const row = { id, exposure: null as string | null, environment: null as string | null, criticality: null as string | null, url: null as string | null };
+    for (const k of ['exposure', 'environment', 'criticality'] as const) {
+      if (c[k] === undefined) continue;
+      if (!BULK_ALLOWED[k].includes(String(c[k]))) return { saved: 0, error: '不正な値です' };
+      row[k] = String(c[k]);
+    }
+    if (c.url !== undefined) {
+      const u = String(c.url).trim();
+      if (!validSystemUrl(u)) return { saved: 0, error: 'URL は http:// か https:// で始めてください' };
+      row.url = u;
+    }
+    clean.push(row);
+  }
+  const hosts = new Set<string>();
+  let saved = 0;
+  for (const c of clean) {
+    const r = await q<{ host_id: string }>(
+      `UPDATE systems SET exposure=COALESCE($2, exposure), environment=COALESCE($3, environment),
+         criticality=COALESCE($4, criticality), url=COALESCE($5, url)
+       WHERE id=$1 AND origin='manual' AND root <> '__os__' RETURNING host_id`,
+      [c.id, c.exposure, c.environment, c.criticality, c.url],
+    );
+    if (r[0]) { saved++; hosts.add(r[0].host_id); }
+  }
+  for (const h of hosts) {
+    await q('UPDATE hosts SET needs_match=true WHERE id=$1', [h]); // exposure / criticality feed prioritisation
+    await opsEvent(`プロジェクトの区分・URLを一括更新`, h);
+  }
+  revalidatePath('/systems/bulk');
+  revalidatePath('/findings');
+  return { saved };
 }
 
 async function opsEvent(title: string, hostId?: string): Promise<void> {

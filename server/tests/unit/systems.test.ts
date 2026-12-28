@@ -35,3 +35,14 @@ test('service links', () => {
   assert.equal(serviceOsPackage('nodejs24-npm'), 'nodejs24');
   assert.equal(serviceOsPackage('bash'), null);
 });
+
+import { validSystemUrl } from '../../src/lib/systemmeta';
+
+test('validSystemUrl: empty or absolute http(s) only', () => {
+  assert.equal(validSystemUrl(''), true);
+  assert.equal(validSystemUrl('https://shop.example.com'), true);
+  assert.equal(validSystemUrl('http://shop.example.com/admin/'), true);
+  assert.equal(validSystemUrl('shop.example.com'), false);
+  assert.equal(validSystemUrl('javascript:alert(1)'), false);
+  assert.equal(validSystemUrl('https://a b'), false);
+});
