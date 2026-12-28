@@ -11,10 +11,11 @@ import { VEX_LABEL } from '@/lib/vex';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
 import { RemediationPicker } from '@/components/RemediationPicker';
 import { ConfirmCollect } from '@/components/ConfirmCollect';
+import { RemediationHistory } from '@/components/RemediationHistory';
 
-export default async function SystemPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string }> }) {
+export default async function SystemPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; hist?: string }> }) {
   const { id } = await params;
-  const { saved } = await searchParams;
+  const { saved, hist } = await searchParams;
   const s = await q1<{
     id: number; host_id: string; host: string; root: string; name: string; ignored: boolean; origin: string; exposure: string; criticality: string;
     url: string; owner: string; stack: string; stack_version: string; note: string; first_seen: Date; last_seen: Date;
@@ -183,6 +184,8 @@ export default async function SystemPage({ params, searchParams }: { params: Pro
           </ul>
         </Card>
       )}
+
+      <RemediationHistory hostId={s.host_id} root={s.root} all={hist === 'all'} baseHref={`/systems/${s.id}`} />
 
       <p className="text-sm text-muted">
         このプロジェクトの<b>部品一覧（SBOM）・ライセンス・ダウンロード（CycloneDX / SBOM＋VEX）</b>は <Link href={`/sbom?host=${s.host_id}&project=${encodeURIComponent(s.root)}`} className="text-accent">SBOM画面</Link> で確認・取得できます（このプロジェクトで絞り込み済みで開きます）。
