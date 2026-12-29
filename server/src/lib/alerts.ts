@@ -1,3 +1,4 @@
+import { mutedByCollect } from './procmonmath';
 import { q, q1 } from './db';
 import { sendMail } from './mail';
 import { getMail, getPolicy, type PolicySettings } from './settings';
@@ -67,6 +68,9 @@ async function immediate(a: { kind: string; severity: string; dedupe_key: string
   // signals: they stay open alerts (counted in the daily digest and on the host page) but never fire an
   // immediate "threat detected" mail — they belong in the daily summary, not the inbox.
   if (a.dedupe_key.startsWith('web-gap:') || a.dedupe_key.startsWith('logack:')) return false;
+  // Process-monitoring criteria the operator set themselves (CPU threshold, process outside the normal list)
+  // are an explicit request to be told, so they mail regardless of the mail line.
+  if (a.dedupe_key.startsWith('procmon:')) return true;
   // Log rules are governed solely by their per-rule notify setting so real-time detection does not flood the
   // inbox: 'mail' emails immediately, 'web' (the default) shows on screen + daily digest only. ('off' never
   // creates the alert.) An operator opts a rule into immediate mail in 設定 ▸ 検知ルール.
@@ -117,7 +121,13 @@ function urgentWording(host: string, kind: string, rep?: { dedupe_key: string; t
     }
     case 'agent': return { reason: `${host} でエージェントの異常`, sentence: `${host} のエージェントに異常が発生しました。`, actsOnHost: true };
     case 'baseline': return { reason: `${host} の監視基準線を確立`, sentence: `${host} の監視基準線（ベースライン）を確立しました。`, actsOnHost: true };
-    case 'proc': return { reason: `${host} で不審なプロセス`, sentence: `${host} で不審なプロセスを検出しました（リバースシェル/マイナー/一時ディレクトリ実行など）。`, actsOnHost: true };
+    case 'proc':
+      if (rep?.dedupe_key.startsWith('procmon:')) {
+        return /:cpu:/.test(rep.dedupe_key)
+          ? { reason: `${host} のCPU使用率が基準を超過`, sentence: `${host} のCPU使用率が、設定した基準を超えた状態が続いています。`, actsOnHost: true }
+          : { reason: `${host} で平時にないプロセス`, sentence: `${host} で、平時のプロセスリストにないプロセスが動いています。`, actsOnHost: true };
+      }
+      return { reason: `${host} で不審なプロセス`, sentence: `${host} で不審なプロセスを検出しました（リバースシェル/マイナー/一時ディレクトリ実行など）。`, actsOnHost: true };
     case 'crypto': return { reason: `${host} で暗号/証明書の問題`, sentence: `${host} で暗号・TLS証明書の問題を検出しました（弱い鍵/旧TLS/期限など）。`, actsOnHost: true };
     case 'feed': return { reason: `脅威フィードの異常`, sentence: `脅威情報フィードの取得に問題が発生しました（検知の鮮度に影響する可能性）。`, actsOnHost: false };
     case 'netconn': return { reason: `${host} で不審な外部通信`, sentence: `${host} から既知悪性の宛先への外部通信を検出しました（C2/データ送出の疑い）。`, actsOnHost: true };
@@ -316,8 +326,16 @@ export async function notifyPending(publicUrl: string): Promise<{ sent: number; 
   const mail = await getMail();
   const policy = await getPolicy();
   const flags = await Promise.all(pending.map((a) => immediate(a, policy)));
+  // Collect mode (per host): process alerts are recorded and shown, but never mailed.
+  const collectHosts = new Set((await q<{ host_id: string }>("SELECT host_id FROM host_procmon WHERE mode='collect'")).map((r) => r.host_id));
+  const muted = pending.filter((a, i) => flags[i] && mutedByCollect(a, collectHosts));
+  if (muted.length) {
+    await q("UPDATE alerts SET notified_at=now(), notify_error='収集モード（メール抑止）' WHERE id = ANY($1::bigint[])", [muted.map((a) => a.id)]);
+    const ids = new Set(muted.map((a) => a.id));
+    pending.forEach((a, i) => { if (ids.has(a.id)) flags[i] = false; });
+  }
   const toSend = pending.filter((_, i) => flags[i]);
-  const skip = pending.filter((_, i) => !flags[i]);
+  const skip = pending.filter((a, i) => !flags[i] && !muted.includes(a));
   if (skip.length) await q("UPDATE alerts SET notified_at=now(), notify_error='digest only' WHERE id = ANY($1::bigint[])", [skip.map((a) => a.id)]);
   if (!toSend.length) return { sent: 0, skipped: skip.length };
   if (!mail.enabled) {

@@ -1070,3 +1070,46 @@ export async function removeExclude(fd: FormData): Promise<void> {
     revalidatePath(`/systems/${r[0].system_id}`);
   }
 }
+
+// --- Process monitoring (設定 ▸ プロセス監視): per-host collect/alert mode, criteria, and the normal list ---
+async function procmonHost(hostId: string): Promise<boolean> {
+  return /^[0-9a-f-]{36}$/i.test(String(hostId)) && !!(await q1('SELECT 1 FROM hosts WHERE id=$1', [hostId]));
+}
+
+export async function setProcmonMode(hostId: string, mode: string): Promise<{ ok: boolean; error?: string }> {
+  await requireUser();
+  if (mode !== 'collect' && mode !== 'alert') return { ok: false, error: '不正な値です' };
+  if (!(await procmonHost(hostId))) return { ok: false, error: 'ホストが見つかりません' };
+  await q(
+    `INSERT INTO host_procmon(host_id, mode) VALUES ($1, $2)
+     ON CONFLICT (host_id) DO UPDATE SET mode_since = CASE WHEN host_procmon.mode <> EXCLUDED.mode THEN now() ELSE host_procmon.mode_since END,
+       mode = EXCLUDED.mode, updated_at = now()`, [hostId, mode]);
+  await opsEvent(`プロセス監視を${mode === 'collect' ? '収集モード（メール通知なし）' : '警戒モード'}に変更`, hostId);
+  revalidatePath('/settings');
+  return { ok: true };
+}
+
+export async function saveProcmonCriteria(hostId: string, c: { cpuOn: boolean; cpuThreshold: number; cpuMinutes: number; notifyUnknown: boolean }): Promise<{ ok: boolean; error?: string }> {
+  await requireUser();
+  if (!(await procmonHost(hostId))) return { ok: false, error: 'ホストが見つかりません' };
+  const thr = Math.round(Number(c?.cpuThreshold)), min = Math.round(Number(c?.cpuMinutes));
+  if (!Number.isFinite(thr) || thr < 1 || thr > 100 || !Number.isFinite(min) || min < 1 || min > 120) return { ok: false, error: '基準の値が範囲外です' };
+  await q(
+    `INSERT INTO host_procmon(host_id, cpu_on, cpu_threshold, cpu_minutes, notify_unknown) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (host_id) DO UPDATE SET cpu_on = EXCLUDED.cpu_on, cpu_threshold = EXCLUDED.cpu_threshold,
+       cpu_minutes = EXCLUDED.cpu_minutes, notify_unknown = EXCLUDED.notify_unknown, updated_at = now()`,
+    [hostId, !!c.cpuOn, thr, min, !!c.notifyUnknown]);
+  await opsEvent('プロセス監視の通知基準を変更', hostId);
+  revalidatePath('/settings');
+  return { ok: true };
+}
+
+export async function setProcKnownNormal(hostId: string, ident: string, usr: string, normal: boolean): Promise<{ ok: boolean; error?: string }> {
+  await requireUser();
+  if (!(await procmonHost(hostId))) return { ok: false, error: 'ホストが見つかりません' };
+  const r = await q('UPDATE host_proc_known SET normal=$4 WHERE host_id=$1 AND ident=$2 AND usr=$3 RETURNING 1', [hostId, String(ident), String(usr), !!normal]);
+  if (!r.length) return { ok: false, error: 'プロセスが見つかりません' };
+  await opsEvent(`平時のプロセスリストを変更：${String(ident).slice(0, 80)} を${normal ? '平時として扱う' : '通知対象にする'}`, hostId);
+  revalidatePath('/settings');
+  return { ok: true };
+}
