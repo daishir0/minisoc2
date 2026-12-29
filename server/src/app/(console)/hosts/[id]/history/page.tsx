@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { Breadcrumbs, CRUMB } from '@/components/Breadcrumbs';
-import { Masked } from '@/components/Mask';
+import { Masked, MaskFree } from '@/components/Mask';
 import { HostTabs } from '@/components/HostTabs';
 import { Card, Kev, Sev, ago, vulnLink } from '@/components/ui';
 import { q, q1 } from '@/lib/db';
@@ -44,6 +44,7 @@ export default async function HistoryPage({ params }: { params: Promise<{ id: st
   const daily = await q<{ d: string; n: string }>(
     `SELECT to_char(date_trunc('day', resolved_at), 'MM/DD') d, count(*) n FROM findings
      WHERE host_id=$1 AND status='resolved' AND resolved_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1`, [id]);
+  const ops = await q<{ ts: Date; title: string }>("SELECT ts, title FROM change_events WHERE host_id=$1 AND kind='ops' ORDER BY ts DESC LIMIT 20", [id]);
   const rows = await q<{ vuln_id: string; ecosystem: string; pkg: string; version: string; fixed: string; severity: string; kev: boolean; systems: string[]; resolved_at: Date; now_v: string | null; excluded: boolean }>(
     `SELECT f.vuln_id, f.ecosystem, f.pkg, f.version, f.fixed, f.severity, f.kev, f.systems, f.resolved_at,
        (SELECT string_agg(DISTINCT p.version, ',' ORDER BY p.version) FROM host_packages p WHERE p.host_id=f.host_id AND p.ecosystem=f.ecosystem AND p.name=f.pkg) AS now_v,
@@ -144,6 +145,18 @@ export default async function HistoryPage({ params }: { params: Promise<{ id: st
           </div>
         </Card>
       )}
+      <Card title={`操作ログ（配布・更新・収集の監査）${ops.length ? `（最近 ${ops.length}）` : ''}`}>
+        {ops.length === 0 ? <p className="text-sm text-muted">まだ操作はありません。設定配布・更新・収集要求を行うと、実施者（メール）と日時がここに残ります。</p> : (
+          <ul className="divide-y divide-line text-sm">
+            {ops.map((o, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 py-1.5">
+                <span className="whitespace-nowrap font-mono text-xs text-muted">{new Date(o.ts).toLocaleString('ja-JP')}</span>
+                <span><MaskFree>{o.title}</MaskFree></span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
     </>
   );
 }

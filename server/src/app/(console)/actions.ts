@@ -880,7 +880,7 @@ export async function saveSystemsBulk(changes: SystemBulkChange[]): Promise<{ sa
     await q('UPDATE hosts SET needs_match=true WHERE id=$1', [h]); // exposure / criticality feed prioritisation
     await opsEvent(`プロジェクトの区分・URLを一括更新`, h);
   }
-  revalidatePath('/systems/bulk');
+  revalidatePath('/settings/host');
   revalidatePath('/findings');
   return { saved };
 }

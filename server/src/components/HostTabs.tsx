@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 // Per-host section sub-navigation, shown on every /hosts/[id]/* page. Separates monitoring (概要・収集データ・
-// 対処の記録) from operations (⚙️ 設定) so management actions no longer sit at the bottom of the overview.
+// 対処の記録) from operations: ⚙️ 設定 opens 設定 ▸ ホスト別 with this host selected, where every per-host setting lives.
 export function HostTabs({ id }: { id: string }) {
   const path = usePathname();
   const base = `/hosts/${id}`;
@@ -12,7 +12,7 @@ export function HostTabs({ id }: { id: string }) {
     { href: base, label: '概要', match: (p: string) => p === base },
     { href: `${base}/data`, label: '収集データ', match: (p: string) => p.startsWith(`${base}/data`) },
     { href: `${base}/history`, label: '対処の記録', match: (p: string) => p.startsWith(`${base}/history`) },
-    { href: `${base}/settings`, label: '⚙️ 設定', match: (p: string) => p.startsWith(`${base}/settings`) },
+    { href: `/settings/host?host=${id}`, label: '⚙️ 設定', match: () => false },
   ];
   return (
     <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

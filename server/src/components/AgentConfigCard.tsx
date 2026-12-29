@@ -11,8 +11,10 @@ export interface AgentConfig {
 // Shows the agent's effective settings, update status, and an EDITOR that pushes the full collection config
 // to the agent. Because the edits can expand what the agent reads, saving requires operator
 // re-authentication (password + 2FA); the push then reaches the agent over the control channel.
-export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, online }: {
-  cfg: AgentConfig; version: string; latest: string; intervalHours?: number; hostId: string; online: boolean;
+// `show` limits which part is visible (the two parts sit on different settings tabs); the hidden part keeps its
+// current values and is still sent, because the agent config is always distributed as a whole.
+export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, online, show }: {
+  show?: 'agent' | 'aide'; cfg: AgentConfig; version: string; latest: string; intervalHours?: number; hostId: string; online: boolean;
 }) {
   const [aide, setAide] = useState((cfg.aidePaths ?? []).join('\n'));
   const [aideEx, setAideEx] = useState((cfg.aideExcludes ?? []).join('\n'));
@@ -47,7 +49,7 @@ export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, o
   return (
     <div className="space-y-5">
       {/* update status */}
-      <div className="flex flex-wrap items-center gap-2 text-sm">
+      <div className={`flex flex-wrap items-center gap-2 text-sm ${show === 'aide' ? 'hidden' : ''}`}>
         <span className="text-muted">エージェント</span>
         <span className="font-mono">{version}</span>
         {updateState === 'up' && <span className="rounded bg-green-600 px-2 py-0.5 text-xs text-white">最新</span>}
@@ -65,7 +67,7 @@ export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, o
       </div>
 
       {/* current settings (read-only) */}
-      <div>
+      <div className={show === 'aide' ? 'hidden' : ''}>
         <h3 className="mb-1 text-xs font-semibold text-muted">現在の設定（エージェントが報告）</h3>
         <dl className={row}>
           <dt className="text-muted">改ざん監視</dt><dd className="break-all font-mono text-xs">{cfg.aide ? (cfg.aidePaths?.join('  ') || '（既定）') : '無効'}</dd>
@@ -76,7 +78,7 @@ export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, o
 
       {/* editor: file-integrity + logs (scan scope lives in the unified 脆弱性・SBOM card) */}
       <div className="space-y-4">
-        <div className="space-y-2 rounded border border-line p-3">
+        <div className={`space-y-2 rounded border border-line p-3 ${show === 'agent' ? 'hidden' : ''}`}>
           <h3 className="text-sm font-semibold">🛡 ファイル改ざん監視</h3>
           <p className="text-xs text-muted">「ファイルが書き換わっていないか」をハッシュで検知する<b>対象範囲</b>です（スキャンとは別目的）。</p>
           <label className="flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={aideOn} onChange={(e) => setAideOn(e.target.checked)} /> 改ざん監視を有効にする</label>
@@ -84,7 +86,7 @@ export function AgentConfigCard({ cfg, version, latest, intervalHours, hostId, o
           <label className="block text-xs text-muted">除外する<b>パス / glob</b>（例：**/cache、/var/www/example.com/wp-content/uploads、**/*.log）<textarea className={ta} rows={2} value={aideEx} onChange={(e) => setAideEx(e.target.value)} placeholder={'**/cache\n**/*.log'} /></label>
         </div>
 
-        <div className="space-y-2 rounded border border-line p-3">
+        <div className={`space-y-2 rounded border border-line p-3 ${show === 'aide' ? 'hidden' : ''}`}>
           <h3 className="text-sm font-semibold">🗒 ログ収集・頻度</h3>
           <label className="flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" checked={journal} onChange={(e) => setJournal(e.target.checked)} /> journald（システムログ）を収集する</label>
           <label className="block text-xs text-muted">収集するログファイル（改行区切り。末尾セグメントに * 可）<textarea className={ta} rows={2} value={logs} onChange={(e) => setLogs(e.target.value)} placeholder={'/var/log/nginx/access.log'} /></label>

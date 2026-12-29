@@ -82,7 +82,7 @@ function UrlCell({ name, value, bad, onChange }: { name: string; value: string; 
 }
 
 // All projects grouped by host. Edits are held locally (changed rows are tinted) and saved together.
-export function BulkSystems({ rows }: { rows: BulkRow[] }) {
+export function BulkSystems({ rows, heading = 'プロジェクトの一括設定' }: { rows: BulkRow[]; heading?: string }) {
   const router = useRouter();
   const [edits, setEdits] = useState<Record<number, Edit>>({});
   const [onlyUnset, setOnlyUnset] = useState(false);
@@ -121,7 +121,7 @@ export function BulkSystems({ rows }: { rows: BulkRow[] }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold">プロジェクトの一括設定</h1>
+        <h2 className="text-lg font-semibold">{heading}</h2>
         <div className="flex gap-2">
           <button type="button" aria-pressed={!onlyUnset} onClick={() => setOnlyUnset(false)} className={chip(!onlyUnset)}>すべて {rows.length}</button>
           <button type="button" aria-pressed={onlyUnset} onClick={() => setOnlyUnset(true)} className={chip(onlyUnset)}>未設定あり {unsetCount}</button>
@@ -146,7 +146,7 @@ export function BulkSystems({ rows }: { rows: BulkRow[] }) {
       {[...byHost.entries()].map(([hostId, list]) => (
         <section key={hostId} className="rounded-lg border border-line bg-panel p-4">
           <h2 className="mb-2 text-sm font-semibold"><Masked kind="host" k={hostId}>{list[0].host}</Masked>（{list.length}プロジェクト）</h2>
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">{/* relative: keeps the visually-hidden labels inside the scroller, so they cannot widen the page */}
             <table className="tbl min-w-[1080px]">
               <thead><tr><th className="w-[22%]">プロジェクト</th><th>外部公開区分</th><th>環境区分</th><th>重要度</th><th className="w-[32%]">URL</th></tr></thead>
               <tbody>

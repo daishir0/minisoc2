@@ -4,7 +4,6 @@ import { ActionForm } from '@/components/ActionForm';
 import { Card, SEV_LABEL } from '@/components/ui';
 import { currentUser, getTotp, listUsers } from '@/lib/auth';
 import { otpauthURL } from '@/lib/totp';
-import Link from 'next/link';
 import { getMail, getPolicy, getSetting, integrationStatus, INTEGRATION_ENV, type SevLevel } from '@/lib/settings';
 import { RUNTIME_PRODUCT_LIST } from '@/lib/runtime';
 import type { KeyCheck } from '@/lib/integrations';
@@ -12,8 +11,8 @@ import { q } from '@/lib/db';
 import { Masked } from '@/components/Mask';
 import { confirmTotp, disableTotp2fa, saveMail, savePolicy, startTotp, addUserAction, deleteUserAction, resetUserPasswordAction, changeUserEmailAction, deletePasskeyAction, renamePasskeyAction, saveRules, testLogLine } from '../actions';
 import { getRulesForUi } from '@/lib/ruleconfig';
-import { LEARN_DAYS, loadProcmonView } from '@/lib/procmon';
-import { ProcMonitor } from '@/components/ProcMonitor';
+import { SettingsNav, GLOBAL_TABS } from '@/components/SettingsNav';
+import { redirect } from 'next/navigation';
 import { IntegrationsPanel } from '@/components/IntegrationsPanel';
 import { InlineEdit } from '@/components/InlineEdit';
 import { ConfirmButton } from '@/components/ConfirmButton';
@@ -50,9 +49,6 @@ function Field({ label, children, hint }: { label: string; children: React.React
   );
 }
 
-const TABS: { k: string; label: string }[] = [
-  { k: 'notify', label: '通知・ルール' }, { k: 'rules', label: '検知ルール' }, { k: 'procmon', label: 'プロセス監視' }, { k: 'integrations', label: '連携・APIキー' }, { k: 'account', label: 'アカウント・認証' },
-];
 const RULE_SEVS: string[] = ['critical', 'high', 'medium', 'low', 'info'];
 const RULE_NOTIFY: { v: string; label: string }[] = [
   { v: 'web', label: '画面に通知' }, { v: 'mail', label: '画面＋即時メール' }, { v: 'off', label: '記録のみ（通知なし）' },
@@ -77,13 +73,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   };
   const sp = await searchParams;
   const { totp: totpState, user: userMsg } = sp;
-  const tab = TABS.some((t) => t.k === sp.tab) ? sp.tab! : 'notify';
+  // Process monitoring is per host, so it lives under ホスト別; keep the old address working.
+  if (sp.tab === 'procmon') redirect(`/settings/host?${sp.host ? `host=${encodeURIComponent(sp.host)}&` : ''}tab=procmon`);
+  const tab = GLOBAL_TABS.some((t) => t.k === sp.tab) ? sp.tab! : 'notify';
   const rules = tab === 'rules' ? await getRulesForUi() : [];
-  const pmHosts = tab === 'procmon'
-    ? await q<{ id: string; name: string; mode: string | null }>('SELECT h.id, h.name, p.mode FROM hosts h LEFT JOIN host_procmon p ON p.host_id = h.id WHERE NOT h.disabled ORDER BY h.name')
-    : [];
-  const pmHost = pmHosts.find((h) => h.id === sp.host)?.id ?? pmHosts[0]?.id ?? '';
-  const pmView = pmHost ? await loadProcmonView(pmHost) : null;
   const intg = await integrationStatus();
   const checks = await getSetting<Record<string, KeyCheck>>('integration_checks', {});
   const user = await currentUser();
@@ -96,11 +89,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <Breadcrumbs items={[CRUMB.home, { label: '設定' }]} />
-    <div className="mb-4 flex flex-wrap gap-1 border-b border-line">
-      {TABS.map((t) => (
-        <Link key={t.k} href={`/settings?tab=${t.k}`} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t.k ? 'border-accent font-semibold' : 'border-transparent text-muted hover:text-fg'}`}>{t.label}</Link>
-      ))}
-    </div>
+      <SettingsNav scope="global" tab={tab} />
     <div className="grid gap-6 lg:grid-cols-2">
       {tab === 'notify' && (<>
       <Card title="メール通知（Gmail）">
@@ -227,23 +216,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </ActionForm>
           </div>
         </Card>
-      )}
-
-      {tab === 'procmon' && (
-        <div className="lg:col-span-2">
-          {pmHosts.length === 0 ? <Card><p className="text-sm text-muted">ホストがまだ登録されていません。</p></Card> : (<>
-            <div className="mb-4 flex flex-wrap gap-1.5" role="navigation" aria-label="ホスト">
-              {pmHosts.map((h) => (
-                <Link key={h.id} href={`/settings?tab=procmon&host=${h.id}`} aria-current={h.id === pmHost ? 'page' : undefined}
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm ${h.id === pmHost ? 'border-accent bg-panel font-semibold' : 'border-line text-muted hover:text-fg'}`}>
-                  <Masked kind="host">{h.name}</Masked>
-                  {h.mode === 'collect' && <span className="rounded bg-amber-100 px-1.5 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-200">収集中</span>}
-                </Link>
-              ))}
-            </div>
-            {pmView && <ProcMonitor key={pmHost} hostId={pmHost} view={pmView} learnDays={LEARN_DAYS} />}
-          </>)}
-        </div>
       )}
 
       {tab === 'integrations' && (

@@ -265,7 +265,7 @@ async function HostView(hostId: string, range: number, selDay?: string, selArea?
             <div className="flex items-center gap-1.5">
               {[30, 60, 90].map((r) => <Link key={r} href={`/integrity?host=${hostId}&range=${r}${selDay ? `&day=${selDay}` : ''}${selArea ? `&area=${b64urlEncode(selArea)}` : ''}`} scroll={false} className={`rounded-full border px-2 py-0.5 ${range === r ? 'border-transparent bg-accent text-white dark:text-black' : 'border-line text-muted'}`}>{r}日</Link>)}
             </div>
-            <Link href={`/hosts/${hostId}/settings#aide`} className="btn-ghost text-xs">⚙️ 設定</Link>
+            <Link href={`/settings/host?host=${hostId}&tab=aide`} className="btn-ghost text-xs">⚙️ 設定</Link>
           </div>
         }
       >
