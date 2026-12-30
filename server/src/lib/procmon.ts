@@ -83,18 +83,24 @@ export async function learnProc(): Promise<number> {
 }
 
 // --- detection -----------------------------------------------------------------------------------------
+const SAMPLE_SLACK_S = 30;
+
 export async function scanProcmon(): Promise<number> {
   let n = 0;
   const hosts = await q<CfgRow & { name: string }>(
     'SELECT p.*, h.name FROM host_procmon p JOIN hosts h ON h.id = p.host_id WHERE NOT h.disabled AND (p.cpu_on OR p.notify_unknown)');
   for (const h of hosts) {
-    // CPU: every sample of the last N minutes at/above the threshold (with enough samples to mean it).
+    // CPU: every sample of the last N minutes at/above the threshold (with enough samples to mean it). Samples
+    // arrive about once a minute and are recorded a little late, so the window is counted back from the newest
+    // sample (not from now) with half an interval of slack — otherwise a 1–2 minute duration could never
+    // collect the two samples it needs. `fresh` below still requires that newest sample to be recent.
     const cpuStem = `procmon:${h.host_id}:cpu:`;
     if (h.cpu_on) {
       const s = await q1<{ c: string; mn: number | null; last: Date | null; cur: number | null }>(
         `SELECT count(*) AS c, min(cpu_pct) AS mn, max(scanned_at) AS last,
                 (SELECT cpu_pct FROM host_cpu_sample WHERE host_id=$1 ORDER BY scanned_at DESC LIMIT 1) AS cur
-         FROM host_cpu_sample WHERE host_id=$1 AND scanned_at > now() - ($2 || ' minutes')::interval`, [h.host_id, String(h.cpu_minutes)]);
+         FROM host_cpu_sample WHERE host_id=$1
+           AND scanned_at >= (SELECT max(scanned_at) FROM host_cpu_sample WHERE host_id=$1) - ($2 || ' seconds')::interval`, [h.host_id, String(h.cpu_minutes * 60 + SAMPLE_SLACK_S)]);
       const need = Math.max(2, Math.ceil(h.cpu_minutes * 0.6));
       const fresh = !!s?.last && Date.now() - new Date(s.last).getTime() < 5 * 60_000;
       const over = !!s && fresh && Number(s.c) >= need && Number(s.mn) >= h.cpu_threshold;
