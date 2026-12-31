@@ -7,7 +7,7 @@
 // Read-only w.r.t. the hosts.
 import { q, q1 } from './db';
 import { raiseAlert } from './alerts';
-import { procIdent, suggestThreshold, type ProcMode } from './procmonmath';
+import { identNeedle, identSimilar, procIdent, procRisks, suggestThreshold, type ProcMode, type ProcRisk } from './procmonmath';
 
 export const LEARN_DAYS = 14;
 
@@ -127,8 +127,8 @@ export async function scanProcmon(): Promise<number> {
     // one-off short-lived command does not alert). Alert mode only — collect mode just learns.
     const unkStem = `procmon:${h.host_id}:unknown:`;
     const running = h.mode === 'alert' && h.notify_unknown
-      ? await q<{ ident: string; usr: string; cpu_max: number; first_seen: Date }>(
-        `SELECT ident, usr, cpu_max, first_seen FROM host_proc_known
+      ? await q<{ ident: string; usr: string; cpu_max: number; fs: string }>(
+        `SELECT ident, usr, cpu_max, to_char(first_seen, 'MM/DD HH24:MI') AS fs FROM host_proc_known
          WHERE host_id=$1 AND NOT normal AND seen_scans >= 2
            AND last_seen >= (SELECT max(last_seen) FROM host_proc_known WHERE host_id=$1) - interval '3 minutes'`, [h.host_id])
       : [];
@@ -137,10 +137,20 @@ export async function scanProcmon(): Promise<number> {
     for (const p of running) {
       const stem = `${unkStem}${p.ident}|${p.usr}:`;
       current.push(stem);
+      if (await q1('SELECT 1 FROM alerts WHERE dedupe_key=$1', [stem + day])) continue; // already told today
+      // What the reader needs to judge it, by identity only (a full command line can carry secrets and this
+      // text is mailed): who started it, and whether something that looks the same is already normal.
+      const j = await loadProcJudge(h.host_id, p.ident, p.usr).catch(() => null);
+      const lines = [`ユーザー ${p.usr || '(不明)'}｜初回確認 ${p.fs}｜CPU最大 ${Math.round(p.cpu_max)}%`];
+      if (j?.chain.length) lines.push(`起動元：${j.chain.map((c) => c.ident.slice(0, 60)).join(' → ')}`);
+      const sim = (j?.similar ?? []).filter((x) => x.normal).slice(0, 2);
+      if (sim.length) lines.push(`似た登録済み：${sim.map((x) => x.ident.slice(0, 80)).join('、')}（平時）`);
+      if (j?.risks.length) lines.push(`注意点：${j.risks.map((r) => RISK_LABEL[r]).join('、')}`);
+      lines.push('リンク先で起動元と過去の出現を確認し、問題なければ「平時として登録」してください（以後は通知しません）。');
       const ok = await raiseAlert({
         kind: 'proc', severity: 'high', hostId: h.host_id,
         title: `[${h.name}] 平時のリストにないプロセスが稼働：${p.ident.slice(0, 80)}`,
-        detail: `ユーザー ${p.usr || '(不明)'}｜初回確認 ${new Date(p.first_seen).toISOString()}｜CPU最大 ${Math.round(p.cpu_max)}%\n問題なければ 設定 ▸ プロセス監視 の「平時のプロセスリスト」で平時として登録してください。`,
+        detail: lines.join('\n'),
         dedupeKey: stem + day,
       });
       if (ok) n++;
@@ -155,6 +165,84 @@ export async function scanProcmon(): Promise<number> {
 export async function pruneProcmon(): Promise<void> {
   await q("DELETE FROM host_cpu_sample WHERE scanned_at < now() - interval '30 days'");
   await q("DELETE FROM host_proc_known WHERE normal AND last_seen < now() - interval '60 days'");
+}
+
+// --- "is this process fine?" -----------------------------------------------------------------------------
+// Everything shown before an operator treats a process as normal: what it is, who started it, when it has
+// appeared, what already-known entries look like it, and the signs that call for a second look.
+export const RISK_LABEL: Record<ProcRisk, string> = {
+  tmp: '一時領域（/tmp など）から実行', deleted: '実行ファイルが削除済み', root: 'root 権限で実行', opaque: '中身を区別できない名前',
+};
+export const procUnknownKey = (dedupeKey: string): { ident: string; usr: string } | null => {
+  const m = /^procmon:[0-9a-f-]{36}:unknown:([\s\S]*)\|([^|]*):\d{4}-\d{2}-\d{2}$/.exec(dedupeKey);
+  return m ? { ident: m[1], usr: m[2] } : null;
+};
+
+export interface ProcJudge {
+  ident: string; usr: string; normal: boolean; running: boolean;
+  firstSeen: string; lastSeen: string; seenScans: number; cpuMax: number; rssMb: number;
+  decidedBy: string | null; decidedAt: string | null; note: string | null;
+  latest: { at: string; pid: number; exe: string | null; cmd: string; etime: string | null; deleted: boolean } | null;
+  chain: { ident: string; usr: string; cmd: string }[];      // top-most ancestor first, the process itself excluded
+  children: { ident: string; usr: string; cmd: string }[];
+  days: { day: string; from: string; to: string; scans: number; runs: number }[]; // newest first, last 7 days
+  similar: { ident: string; usr: string; normal: boolean; lastSeen: string }[];
+  risks: ProcRisk[];
+  otherOpen: number;                                            // other open process alerts on the host
+}
+
+export async function loadProcJudge(hostId: string, ident: string, usr: string): Promise<ProcJudge | null> {
+  const k = await q1<{ normal: boolean; first_seen: Date; fs: string; ls: string; seen_scans: number; cpu_max: number; rss_max_kb: string;
+    decided_by: string | null; da: string | null; note: string | null }>(
+    `SELECT normal, first_seen, to_char(first_seen, 'YYYY/MM/DD HH24:MI') AS fs, to_char(last_seen, 'YYYY/MM/DD HH24:MI') AS ls, seen_scans, cpu_max,
+            rss_max_kb, decided_by, to_char(decided_at, 'YYYY/MM/DD HH24:MI') AS da, note
+     FROM host_proc_known WHERE host_id=$1 AND ident=$2 AND usr=$3`, [hostId, ident, usr]);
+  if (!k) return null;
+  // Raw snapshots are kept about a week. Narrow by user and by the script / executable text in SQL, then
+  // keep only the rows whose identity is exactly this one.
+  type Raw = { scanned_at: Date; d: string; t: string; pid: number; ppid: number; exe: string | null; cmd: string; etime: string | null; deleted: boolean | null };
+  const raw = (await q<Raw>(
+    `SELECT scanned_at, to_char(scanned_at, 'MM/DD') AS d, to_char(scanned_at, 'HH24:MI') AS t, pid, ppid, exe, cmd, etime, deleted
+     FROM host_proc
+     WHERE host_id=$1 AND COALESCE(usr, '') = $2 AND scanned_at > now() - interval '7 days' AND scanned_at >= $3::timestamptz - interval '5 minutes'
+       AND (exe = $4 OR position($5 in cmd) > 0)
+     ORDER BY scanned_at DESC LIMIT 20000`, [hostId, usr, k.first_seen, ident, identNeedle(ident)])).filter((r) => procIdent(r.exe, r.cmd) === ident);
+  const top = raw[0] ?? null;
+  const days: ProcJudge['days'] = [];
+  for (const r of raw) {
+    let d = days[days.length - 1];
+    if (!d || d.day !== r.d) { d = { day: r.d, from: r.t, to: r.t, scans: 0, runs: 0 }; days.push(d); }
+    d.from = r.t; // rows are newest first, so the last one seen is the earliest
+  }
+  for (const d of days) {
+    const rs = raw.filter((r) => r.d === d.day);
+    d.scans = new Set(rs.map((r) => new Date(r.scanned_at).getTime())).size;
+    d.runs = new Set(rs.map((r) => r.pid)).size;
+  }
+  const chain: ProcJudge['chain'] = [];
+  let children: ProcJudge['children'] = [], running = false;
+  if (top) {
+    const snap = await q<{ pid: number; ppid: number; usr: string | null; exe: string | null; cmd: string }>(
+      'SELECT pid, ppid, usr, exe, cmd FROM host_proc WHERE host_id=$1 AND scanned_at=$2', [hostId, top.scanned_at]);
+    const by = new Map(snap.map((r) => [r.pid, r]));
+    const show = (r: { usr: string | null; exe: string | null; cmd: string }) => ({ ident: procIdent(r.exe, r.cmd), usr: r.usr ?? '', cmd: (r.cmd ?? '').slice(0, 300) });
+    for (let p = by.get(top.ppid), i = 0; p && i < 6; p = by.get(p.ppid), i++) { chain.unshift(show(p)); if (p.pid === p.ppid) break; }
+    children = snap.filter((r) => r.ppid === top.pid).slice(0, 8).map(show);
+    const newest = await q1<{ m: Date | null }>('SELECT max(scanned_at) AS m FROM host_proc WHERE host_id=$1', [hostId]);
+    running = !!newest?.m && new Date(newest.m).getTime() - new Date(top.scanned_at).getTime() < 3 * 60_000
+      && Date.now() - new Date(newest.m).getTime() < 10 * 60_000;
+  }
+  const others = await q<{ ident: string; usr: string; normal: boolean; ls: string }>(
+    `SELECT ident, usr, normal, to_char(last_seen, 'MM/DD HH24:MI') AS ls FROM host_proc_known WHERE host_id=$1 ORDER BY normal DESC, last_seen DESC`, [hostId]);
+  const similar = others.filter((o) => identSimilar(ident, o.ident)).slice(0, 5).map((o) => ({ ident: o.ident, usr: o.usr, normal: o.normal, lastSeen: o.ls }));
+  const open = await q1<{ c: string }>(
+    "SELECT count(*) AS c FROM alerts WHERE host_id=$1 AND kind='proc' AND status='open' AND dedupe_key NOT LIKE 'procmon:%' AND dedupe_key NOT LIKE 'drift:%'", [hostId]);
+  return {
+    ident, usr, normal: k.normal, running, firstSeen: k.fs, lastSeen: k.ls, seenScans: k.seen_scans, cpuMax: Number(k.cpu_max),
+    rssMb: Math.round(Number(k.rss_max_kb) / 1024), decidedBy: k.decided_by, decidedAt: k.da, note: k.note,
+    latest: top ? { at: `${top.d} ${top.t}`, pid: top.pid, exe: top.exe, cmd: top.cmd ?? '', etime: top.etime, deleted: !!top.deleted } : null,
+    chain, children, days, similar, risks: procRisks({ ident, usr, exe: top?.exe, deleted: top?.deleted }), otherOpen: Number(open?.c ?? 0),
+  };
 }
 
 // --- settings screen -----------------------------------------------------------------------------------

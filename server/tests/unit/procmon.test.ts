@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countEpisodes, mutedByCollect, procIdent, suggestThreshold } from '../../src/lib/procmonmath';
+import { countEpisodes, identNeedle, identOpaque, identSimilar, mutedByCollect, procIdent, procRisks, suggestThreshold } from '../../src/lib/procmonmath';
 
 test('procIdent', () => {
   assert.equal(procIdent('/usr/sbin/httpd', '/usr/sbin/httpd -DFOREGROUND'), '/usr/sbin/httpd');
@@ -13,6 +13,33 @@ test('procIdent', () => {
   assert.equal(procIdent('', 'sshd: user@pts/0'), 'sshd:');
   assert.equal(procIdent(null, ''), '?');
   assert.equal(procIdent('/usr/bin/bash', '-bash'), '/usr/bin/bash');
+  // how a script was invoked does not make it a different process
+  assert.equal(procIdent('/usr/bin/bash', 'bash ./run.sh logs/a.log'), 'bash run.sh');
+  assert.equal(procIdent('/usr/bin/bash', 'bash run.sh logs/b.log'), 'bash run.sh');
+  assert.equal(procIdent('/usr/bin/bash', 'bash -x .//./run.sh'), 'bash run.sh');
+  assert.equal(procIdent('/usr/bin/bash', 'bash ../run.sh'), 'bash ../run.sh');
+  assert.equal(procIdent('/usr/bin/bash', 'bash ./'), 'bash ./');
+});
+
+test('identity helpers', () => {
+  assert.equal(identOpaque('bash -c'), true);
+  assert.equal(identOpaque('python3.12 -e'), true);
+  assert.equal(identOpaque('/usr/bin/bash'), true);
+  assert.equal(identOpaque('?'), true);
+  assert.equal(identOpaque('bash run.sh'), false);
+  assert.equal(identOpaque('/usr/sbin/httpd'), false);
+  assert.equal(identSimilar('python3.11 /srv/a/collect.py', 'python3.12 /srv/b/collect.py'), true);
+  assert.equal(identSimilar('/usr/bin/trivy', '/usr/local/bin/trivy'), true);
+  assert.equal(identSimilar('bash run.sh', 'bash run.sh'), false);
+  assert.equal(identSimilar('bash -c', 'sh -c'), false);
+  assert.equal(identSimilar('bash run.sh', '/opt/run.sh'), false);
+  assert.equal(identSimilar('bash run.sh', 'bash other.sh'), false);
+  assert.equal(identNeedle('bash run.sh'), 'run.sh');
+  assert.equal(identNeedle('/usr/sbin/httpd'), '/usr/sbin/httpd');
+  assert.deepEqual(procRisks({ ident: 'bash run.sh', usr: 'app', exe: '/usr/bin/bash' }), []);
+  assert.deepEqual(procRisks({ ident: '/tmp/x', usr: 'root', exe: '/tmp/x', deleted: true }), ['tmp', 'deleted', 'root']);
+  assert.deepEqual(procRisks({ ident: 'python3 /dev/shm/a.py', usr: 'app', exe: '/usr/bin/python3' }), ['tmp']);
+  assert.deepEqual(procRisks({ ident: 'bash -c', usr: 'app' }), ['opaque']);
 });
 
 test('countEpisodes', () => {

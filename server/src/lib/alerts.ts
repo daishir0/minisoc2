@@ -101,7 +101,7 @@ const cveOf = (t: string) => (t.match(/CVE-\d{4}-\d+/) ?? ['CVE不明'])[0];
 
 // Subject tail (the reason) and the opening sentence, per urgent kind. `rep` (the representative alert) lets
 // a kind whose alert can mean two opposite things — disk 逼迫 vs 復旧 — word itself from that alert's state.
-function urgentWording(host: string, kind: string, rep?: { dedupe_key: string; title: string }): { reason: string; sentence: string; actsOnHost: boolean; label?: string } {
+function urgentWording(host: string, kind: string, rep?: { dedupe_key: string; title: string; detail?: string | null }): { reason: string; sentence: string; actsOnHost: boolean; label?: string; extra?: string[] } {
   switch (kind) {
     case 'state': return { reason: `${host} で侵入の兆候を検出`, sentence: `${host} でホスト状態の重大な変化（侵入の兆候）を検出しました。`, actsOnHost: true };
     case 'log': return { reason: `${host} でログ異常を検出`, sentence: `${host} でログ上に通常と異なる変化を検出しました（内容は下記のとおり。偵察・アプリ起因・実攻撃かは内訳をご確認ください）。`, actsOnHost: true };
@@ -125,7 +125,10 @@ function urgentWording(host: string, kind: string, rep?: { dedupe_key: string; t
       if (rep?.dedupe_key.startsWith('procmon:')) {
         return /:cpu:/.test(rep.dedupe_key)
           ? { reason: `${host} のCPU使用率が基準を超過`, sentence: `${host} のCPU使用率が、設定した基準を超えた状態が続いています。`, actsOnHost: true }
-          : { reason: `${host} で平時にないプロセス`, sentence: `${host} で、平時のプロセスリストにないプロセスが動いています。`, actsOnHost: true };
+          : { reason: `${host} で平時にないプロセス`, sentence: `${host} で、平時のプロセスリストにないプロセスが動いています。`, actsOnHost: true,
+              // Judging aids from the alert detail (identities only, never a full command line).
+              extra: [...(rep.detail ?? '').split('\n').filter((l) => /^(?:起動元|似た登録済み|注意点)：/.test(l)).map((l) => l.slice(0, 300)),
+                'リンク先で起動元と過去の出現を確認し、問題なければ「平時として登録」できます（以後は通知しません）。'] };
       }
       return { reason: `${host} で不審なプロセス`, sentence: `${host} で不審なプロセスを検出しました（リバースシェル/マイナー/一時ディレクトリ実行など）。`, actsOnHost: true };
     case 'crypto': return { reason: `${host} で暗号/証明書の問題`, sentence: `${host} で暗号・TLS証明書の問題を検出しました（弱い鍵/旧TLS/期限など）。`, actsOnHost: true };
@@ -220,6 +223,7 @@ export function buildImmediateMails(toSend: PendingAlert[], vulnRows: VulnRow[],
       const body = [
         w.sentence,
         `内容：${w.label ?? KIND_LABEL[g.kind] ?? g.kind}${n > 1 ? ` ×${n}` : ''}${t ? `（${t.length > 100 ? t.slice(0, 100) + '…' : t}）` : ''}`,
+        ...(n === 1 ? w.extra ?? [] : (w.extra ?? []).slice(-1)), // several at once: keep only the how-to line
         '',
         act,
       ].join('\n');

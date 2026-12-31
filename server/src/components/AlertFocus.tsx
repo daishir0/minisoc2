@@ -9,7 +9,7 @@ import { Masked } from '@/components/Mask';
 // so clicking a mail link lands the reader straight on the anomaly instead of a full, flat cross-host list.
 // Renders nothing without a host context (normal browsing); shows a "resolved" note when the host is given
 // but nothing is open (the alert was acked / cleared by a re-collection), so a stale link is never confusing.
-interface Row { id: string; severity: string; title: string; detail: string | null; created_at: Date; host: string | null }
+interface Row { id: string; severity: string; title: string; detail: string | null; created_at: Date; host: string | null; dedupe_key: string }
 
 const TINT: Record<string, string> = {
   critical: 'border-red-400 bg-red-50 dark:border-red-700 dark:bg-red-950/50',
@@ -34,7 +34,7 @@ export async function AlertFocus({
   if (dedupeLike) { params.push(dedupeLike); where.push(`a.dedupe_key LIKE $${params.length}`); }
   if (dedupeNotLike) { params.push(dedupeNotLike); where.push(`a.dedupe_key NOT LIKE $${params.length}`); }
   const rows = await q<Row>(
-    `SELECT a.id, a.severity, a.title, a.detail, a.created_at, h.name AS host
+    `SELECT a.id, a.severity, a.title, a.detail, a.created_at, a.dedupe_key, h.name AS host
        FROM alerts a LEFT JOIN hosts h ON h.id=a.host_id
       WHERE ${where.join(' AND ')}
       ORDER BY a.created_at DESC LIMIT 20`, params);
@@ -84,7 +84,10 @@ export async function AlertFocus({
                 <span className="ml-auto text-xs text-muted">{ago(r.created_at)}</span>
               </div>
               {r.detail && <pre className="mt-1.5 whitespace-pre-wrap break-words text-xs text-muted">{r.detail}</pre>}
-              {onSuppress && (
+              {/^procmon:[0-9a-f-]+:unknown:/.test(r.dedupe_key) && (
+                <Link href={`?host=${hostId}&focus=${r.id}`} className="mt-1.5 inline-block text-xs underline">判断材料を見て、平時として登録する →</Link>
+              )}
+              {onSuppress && !r.dedupe_key.startsWith('procmon:') && (
                 <form action={onSuppress} className="mt-1.5">
                   <input type="hidden" name="id" value={r.id} />
                   <button className="btn-ghost text-[11px]" title="この既知事象を今後は通知しない（毎日の再通知を止める）。状況が変われば自動で再浮上します。">{suppressLabel}</button>

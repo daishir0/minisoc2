@@ -1105,11 +1105,36 @@ export async function saveProcmonCriteria(hostId: string, c: { cpuOn: boolean; c
 }
 
 export async function setProcKnownNormal(hostId: string, ident: string, usr: string, normal: boolean): Promise<{ ok: boolean; error?: string }> {
-  await requireUser();
   if (!(await procmonHost(hostId))) return { ok: false, error: 'ホストが見つかりません' };
-  const r = await q('UPDATE host_proc_known SET normal=$4 WHERE host_id=$1 AND ident=$2 AND usr=$3 RETURNING 1', [hostId, String(ident), String(usr), !!normal]);
+  const u = await requireUser();
+  const r = await q('UPDATE host_proc_known SET normal=$4, decided_by=$5, decided_at=now() WHERE host_id=$1 AND ident=$2 AND usr=$3 RETURNING 1',
+    [hostId, String(ident), String(usr), !!normal, u.email]);
   if (!r.length) return { ok: false, error: 'プロセスが見つかりません' };
+  if (normal) await resolveProcUnknown(hostId, String(ident), String(usr));
   await opsEvent(`平時のプロセスリストを変更：${String(ident).slice(0, 80)} を${normal ? '平時として扱う' : '通知対象にする'}`, hostId);
   revalidatePath('/settings');
   return { ok: true };
+}
+
+// A process that is now normal has nothing left to act on: close its open "not in the normal list" alerts.
+async function resolveProcUnknown(hostId: string, ident: string, usr: string): Promise<void> {
+  const stem = `procmon:${hostId}:unknown:${ident}|${usr}:`;
+  await q("UPDATE alerts SET status='resolved' WHERE status='open' AND kind='proc' AND host_id=$1 AND left(dedupe_key, length($2)) = $2", [hostId, stem]);
+}
+
+// 資産 ▸ プロセス の判断カード: treat one process as normal (stop notifying) or take that back, with who /
+// when / why recorded. When the card showed warning signs the form requires an explicit confirmation.
+export async function decideProcKnown(fd: FormData): Promise<void> {
+  const u = await requireUser();
+  const hostId = String(fd.get('host') ?? ''), ident = String(fd.get('ident') ?? ''), usr = String(fd.get('usr') ?? '');
+  const normal = fd.get('normal') === '1';
+  if (!ident || !(await procmonHost(hostId))) return;
+  if (normal && fd.get('risky') === '1' && fd.get('confirm') !== 'on') return;
+  const note = String(fd.get('note') ?? '').trim().slice(0, 300) || null;
+  const r = await q('UPDATE host_proc_known SET normal=$4, decided_by=$5, decided_at=now(), note=$6 WHERE host_id=$1 AND ident=$2 AND usr=$3 RETURNING 1',
+    [hostId, ident, usr, normal, u.email, note]);
+  if (!r.length) return;
+  if (normal) await resolveProcUnknown(hostId, ident, usr);
+  await opsEvent(`プロセス ${ident.slice(0, 80)}（${usr || 'ユーザー不明'}）を${normal ? '平時として登録' : '通知対象に戻す'}${note ? `：${note}` : ''}`, hostId);
+  revalidatePath('/processes'); revalidatePath('/settings'); revalidatePath('/alerts');
 }

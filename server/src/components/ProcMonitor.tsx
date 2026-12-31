@@ -2,6 +2,7 @@
 // 設定 ▸ プロセス監視 (one host). Four blocks, top to bottom: the collect/alert mode, the learned "normal"
 // figures, the alert criteria (with a live back-test against the learned data), and the normal process list.
 // The mode switch and the list checkboxes save at once; the criteria save with their button.
+import Link from 'next/link';
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card } from '@/components/ui';
@@ -171,7 +172,8 @@ export function ProcMonitor({ hostId, view, learnDays }: { hostId: string; view:
                       <td className="px-2 py-2 text-right tabular-nums">{pct(k.avg)}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{pct(k.max)}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{k.rssMb.toLocaleString()} MB</td>
-                      <td className="px-2 py-2"><label className="inline-flex min-h-7 items-center gap-1.5"><input type="checkbox" checked={n} disabled={pending} onChange={() => toggle(k)} className="h-4 w-4 accent-[var(--accent)]" /><span>{n ? '平時' : '通知する'}</span></label></td>
+                      <td className="px-2 py-2"><label className="inline-flex min-h-7 items-center gap-1.5"><input type="checkbox" checked={n} disabled={pending} onChange={() => toggle(k)} className="h-4 w-4 accent-[var(--accent)]" /><span>{n ? '平時' : '通知する'}</span></label>
+                        <Link href={`/processes?host=${hostId}&pk=${encodeURIComponent(JSON.stringify([k.ident, k.usr]))}`} className="ml-3 whitespace-nowrap text-xs underline">判断材料</Link></td>
                     </tr>
                   );
                 })}

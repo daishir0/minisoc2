@@ -8,7 +8,9 @@ import { ProcessDashboard } from '@/components/ProcessDashboard';
 import { ProcPeaks } from '@/components/ProcPeaks';
 import { NoticeTabs } from '@/components/NoticeTabs';
 import { PromptPicker, type PickRow } from '@/components/PromptPicker';
-import { q } from '@/lib/db';
+import { ProcJudgeCard } from '@/components/ProcJudgeCard';
+import { procUnknownKey } from '@/lib/procmon';
+import { q, q1 } from '@/lib/db';
 import { suppressProcAlert, unsuppressProc } from '../actions';
 
 // 資産 ▸ プロセス: per-host process dashboard (ps inventory + memory/CPU time series + per-PID trend),
@@ -69,11 +71,27 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
   const review = hostOk ? await q<{ id: string; severity: string; title: string }>(
     `SELECT id::text, severity, title FROM alerts WHERE host_id=$1 AND kind='proc' AND status='open' AND dedupe_key NOT LIKE 'drift:%' ORDER BY created_at DESC LIMIT 50`, [hostOk]) : [];
 
+  // The "is this process fine?" card: opened from a "not in the normal list" alert (mail link, any status —
+  // the process has usually ended by the time the mail is read) or from the normal list (?pk=[ident, usr]).
+  let judge: { ident: string; usr: string; fromAlert: boolean } | null = null;
+  if (hostOk && sp.focus && /^\d{1,19}$/.test(sp.focus)) {
+    const a = await q1<{ dedupe_key: string }>("SELECT dedupe_key FROM alerts WHERE id=$1 AND host_id=$2 AND kind='proc'", [sp.focus, hostOk]);
+    const k = a ? procUnknownKey(a.dedupe_key) : null;
+    if (k) judge = { ...k, fromAlert: true };
+  }
+  if (hostOk && !judge && sp.pk) {
+    try {
+      const v: unknown = JSON.parse(sp.pk);
+      if (Array.isArray(v) && typeof v[0] === 'string' && typeof v[1] === 'string') judge = { ident: v[0], usr: v[1], fromAlert: false };
+    } catch { /* not a valid key: no card */ }
+  }
+
   return (
     <>
       <AssetTabs />
       <div className="my-3"><HostSubTabs hosts={hostsAll} /></div>
-      <AlertFocus hostId={hostOk} kinds={['proc']} focus={sp.focus} onSuppress={suppressProcAlert} />
+      {judge && hostOk && <div className="mb-3"><ProcJudgeCard hostId={hostOk} ident={judge.ident} usr={judge.usr} fromAlert={judge.fromAlert} /></div>}
+      <AlertFocus hostId={hostOk} kinds={['proc']} focus={judge ? undefined : sp.focus} onSuppress={suppressProcAlert} />
       {!hostOk && drift.length > 0 && (
         <Card title="初見バイナリ（実行ドリフト）">
           <p className="mb-3 text-xs text-muted">過去に実行されたことのない実行ファイルです（ベースライン比較）。ドロッパ・マイナー・改ざんの可能性。対象をチェックしてREAD-ONLY調査プロンプトを生成できます。</p>
