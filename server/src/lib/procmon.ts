@@ -178,8 +178,17 @@ export const procUnknownKey = (dedupeKey: string): { ident: string; usr: string 
   return m ? { ident: m[1], usr: m[2] } : null;
 };
 
+// A short opaque handle for one normal-list entry. Forms and links carry this instead of the identity: a
+// process identity is a command line ("python3 /srv/x.py"), and a web application firewall in front of the
+// console may reject a request that contains one as a command-injection attempt.
+export const KNOWN_KEY = "md5(ident || '|' || usr)";
+export async function procKnownByKey(hostId: string, key: string): Promise<{ ident: string; usr: string } | null> {
+  if (!/^[0-9a-f]{32}$/.test(key)) return null;
+  return q1<{ ident: string; usr: string }>(`SELECT ident, usr FROM host_proc_known WHERE host_id=$1 AND ${KNOWN_KEY} = $2`, [hostId, key]);
+}
+
 export interface ProcJudge {
-  ident: string; usr: string; normal: boolean; running: boolean;
+  key: string; ident: string; usr: string; normal: boolean; running: boolean;
   firstSeen: string; lastSeen: string; seenScans: number; cpuMax: number; rssMb: number;
   decidedBy: string | null; decidedAt: string | null; note: string | null;
   latest: { at: string; pid: number; exe: string | null; cmd: string; etime: string | null; deleted: boolean } | null;
@@ -192,9 +201,9 @@ export interface ProcJudge {
 }
 
 export async function loadProcJudge(hostId: string, ident: string, usr: string): Promise<ProcJudge | null> {
-  const k = await q1<{ normal: boolean; first_seen: Date; fs: string; ls: string; seen_scans: number; cpu_max: number; rss_max_kb: string;
+  const k = await q1<{ key: string; normal: boolean; first_seen: Date; fs: string; ls: string; seen_scans: number; cpu_max: number; rss_max_kb: string;
     decided_by: string | null; da: string | null; note: string | null }>(
-    `SELECT normal, first_seen, to_char(first_seen, 'YYYY/MM/DD HH24:MI') AS fs, to_char(last_seen, 'YYYY/MM/DD HH24:MI') AS ls, seen_scans, cpu_max,
+    `SELECT ${KNOWN_KEY} AS key, normal, first_seen, to_char(first_seen, 'YYYY/MM/DD HH24:MI') AS fs, to_char(last_seen, 'YYYY/MM/DD HH24:MI') AS ls, seen_scans, cpu_max,
             rss_max_kb, decided_by, to_char(decided_at, 'YYYY/MM/DD HH24:MI') AS da, note
      FROM host_proc_known WHERE host_id=$1 AND ident=$2 AND usr=$3`, [hostId, ident, usr]);
   if (!k) return null;
@@ -238,7 +247,7 @@ export async function loadProcJudge(hostId: string, ident: string, usr: string):
   const open = await q1<{ c: string }>(
     "SELECT count(*) AS c FROM alerts WHERE host_id=$1 AND kind='proc' AND status='open' AND dedupe_key NOT LIKE 'procmon:%' AND dedupe_key NOT LIKE 'drift:%'", [hostId]);
   return {
-    ident, usr, normal: k.normal, running, firstSeen: k.fs, lastSeen: k.ls, seenScans: k.seen_scans, cpuMax: Number(k.cpu_max),
+    key: k.key, ident, usr, normal: k.normal, running, firstSeen: k.fs, lastSeen: k.ls, seenScans: k.seen_scans, cpuMax: Number(k.cpu_max),
     rssMb: Math.round(Number(k.rss_max_kb) / 1024), decidedBy: k.decided_by, decidedAt: k.da, note: k.note,
     latest: top ? { at: `${top.d} ${top.t}`, pid: top.pid, exe: top.exe, cmd: top.cmd ?? '', etime: top.etime, deleted: !!top.deleted } : null,
     chain, children, days, similar, risks: procRisks({ ident, usr, exe: top?.exe, deleted: top?.deleted }), otherOpen: Number(open?.c ?? 0),
@@ -251,7 +260,7 @@ export interface ProcmonView {
   samples: number; days: number; p50: number; p95: number; max: number; suggested: number;
   hours: { h: number; p50: number; p95: number }[];
   series: number[];                 // per-minute CPU % over the learning window, -1 = no sample
-  known: { ident: string; usr: string; share: number; avg: number; max: number; rssMb: number; normal: boolean; running: boolean }[];
+  known: { key: string; ident: string; usr: string; share: number; avg: number; max: number; rssMb: number; normal: boolean; running: boolean }[];
   normalCount: number; newIn7d: number;
 }
 
@@ -276,13 +285,13 @@ export async function loadProcmonView(hostId: string): Promise<ProcmonView> {
     for (let i = 0; i < len; i++) series.push(-1);
     for (const r of mins) { const i = Number(r.m) - start; if (i >= 0 && i < len) series[i] = Math.round(Number(r.v)); }
   }
-  const kn = await q<{ ident: string; usr: string; seen_scans: number; cpu_sum: number; cpu_max: number; rss_max_kb: string; normal: boolean; last_seen: Date; first_seen: Date }>(
-    'SELECT ident, usr, seen_scans, cpu_sum, cpu_max, rss_max_kb, normal, last_seen, first_seen FROM host_proc_known WHERE host_id=$1', [hostId]);
+  const kn = await q<{ key: string; ident: string; usr: string; seen_scans: number; cpu_sum: number; cpu_max: number; rss_max_kb: string; normal: boolean; last_seen: Date; first_seen: Date }>(
+    `SELECT ${KNOWN_KEY} AS key, ident, usr, seen_scans, cpu_sum, cpu_max, rss_max_kb, normal, last_seen, first_seen FROM host_proc_known WHERE host_id=$1`, [hostId]);
   const passes = Math.max(1, ...kn.map((k) => k.seen_scans));
   const latest = Math.max(0, ...kn.map((k) => new Date(k.last_seen).getTime()));
   const earliest = Math.min(...kn.map((k) => new Date(k.first_seen).getTime()));
   const known = kn.map((k) => ({
-    ident: k.ident, usr: k.usr, share: Math.min(100, Math.round((k.seen_scans / passes) * 100)),
+    key: k.key, ident: k.ident, usr: k.usr, share: Math.min(100, Math.round((k.seen_scans / passes) * 100)),
     avg: Number(k.cpu_sum) / Math.max(1, k.seen_scans), max: Number(k.cpu_max), rssMb: Math.round(Number(k.rss_max_kb) / 1024),
     normal: k.normal, running: latest - new Date(k.last_seen).getTime() < 3 * 60_000,
   })).sort((a, b) => Number(a.normal) - Number(b.normal) || b.avg - a.avg || b.max - a.max);

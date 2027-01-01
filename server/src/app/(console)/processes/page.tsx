@@ -9,7 +9,7 @@ import { ProcPeaks } from '@/components/ProcPeaks';
 import { NoticeTabs } from '@/components/NoticeTabs';
 import { PromptPicker, type PickRow } from '@/components/PromptPicker';
 import { ProcJudgeCard } from '@/components/ProcJudgeCard';
-import { procUnknownKey } from '@/lib/procmon';
+import { procKnownByKey, procUnknownKey } from '@/lib/procmon';
 import { q, q1 } from '@/lib/db';
 import { suppressProcAlert, unsuppressProc } from '../actions';
 
@@ -72,7 +72,7 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
     `SELECT id::text, severity, title FROM alerts WHERE host_id=$1 AND kind='proc' AND status='open' AND dedupe_key NOT LIKE 'drift:%' ORDER BY created_at DESC LIMIT 50`, [hostOk]) : [];
 
   // The "is this process fine?" card: opened from a "not in the normal list" alert (mail link, any status —
-  // the process has usually ended by the time the mail is read) or from the normal list (?pk=[ident, usr]).
+  // the process has usually ended by the time the mail is read) or from the normal list (?pk=<entry key>).
   let judge: { ident: string; usr: string; fromAlert: boolean } | null = null;
   if (hostOk && sp.focus && /^\d{1,19}$/.test(sp.focus)) {
     const a = await q1<{ dedupe_key: string }>("SELECT dedupe_key FROM alerts WHERE id=$1 AND host_id=$2 AND kind='proc'", [sp.focus, hostOk]);
@@ -80,10 +80,8 @@ export default async function ProcessesPage({ searchParams }: { searchParams: Pr
     if (k) judge = { ...k, fromAlert: true };
   }
   if (hostOk && !judge && sp.pk) {
-    try {
-      const v: unknown = JSON.parse(sp.pk);
-      if (Array.isArray(v) && typeof v[0] === 'string' && typeof v[1] === 'string') judge = { ident: v[0], usr: v[1], fromAlert: false };
-    } catch { /* not a valid key: no card */ }
+    const k = await procKnownByKey(hostOk, sp.pk);
+    if (k) judge = { ...k, fromAlert: false };
   }
 
   return (

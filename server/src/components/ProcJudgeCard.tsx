@@ -123,13 +123,13 @@ export async function ProcJudgeCard({ hostId, ident, usr, fromAlert }: { hostId:
       <div className="border-t border-line bg-bg px-4 py-3">
         {j.normal ? (
           <form action={decideProcKnown} className="flex flex-wrap items-center gap-3 text-sm">
-            <input type="hidden" name="host" value={hostId} /><input type="hidden" name="ident" value={j.ident} /><input type="hidden" name="usr" value={j.usr} /><input type="hidden" name="normal" value="0" />
+            <input type="hidden" name="host" value={hostId} /><input type="hidden" name="key" value={j.key} /><input type="hidden" name="normal" value="0" />
             <span>✅ 平時として登録されています。動いても通知しません。{j.decidedAt && <span className="text-muted">（{j.decidedAt} <Masked kind="generic">{j.decidedBy ?? ''}</Masked>{j.note ? `・${j.note}` : ''}）</span>}</span>
             <button className="btn-ghost ml-auto text-xs">登録を取り消す（通知対象に戻す）</button>
           </form>
         ) : (
           <form action={decideProcKnown} className="space-y-2.5 text-sm">
-            <input type="hidden" name="host" value={hostId} /><input type="hidden" name="ident" value={j.ident} /><input type="hidden" name="usr" value={j.usr} /><input type="hidden" name="normal" value="1" />
+            <input type="hidden" name="host" value={hostId} /><input type="hidden" name="key" value={j.key} /><input type="hidden" name="normal" value="1" />
             {risky && <input type="hidden" name="risky" value="1" />}
             <p><b>登録すると：</b>このホストで {who} が動いても、今後は通知しません。リバースシェルやマイナーなどの固定の検知と、CPU の基準による通知は変わりません。登録は<Link href={settings} className="underline">設定 ▸ プロセス監視</Link>からいつでも取り消せます。</p>
             {j.decidedAt && <p className="text-xs text-muted">前回の判断：{j.decidedAt} <Masked kind="generic">{j.decidedBy ?? ''}</Masked> が通知対象にしました{j.note ? `（${j.note}）` : ''}。</p>}

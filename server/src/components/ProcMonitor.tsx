@@ -48,10 +48,10 @@ export function ProcMonitor({ hostId, view, learnDays }: { hostId: string; view:
   const save = () => run(async () => { const r = await saveProcmonCriteria(hostId, { cpuOn, cpuThreshold: thr, cpuMinutes: dur, notifyUnknown: unk }); if (r.ok) setSaved(true); return r; });
   const key = (k: { ident: string; usr: string }) => `${k.ident}\u0000${k.usr}`;
   const isNormal = (k: { ident: string; usr: string; normal: boolean }) => normal[key(k)] ?? k.normal;
-  const toggle = (k: { ident: string; usr: string; normal: boolean }) => {
+  const toggle = (k: { key: string; ident: string; usr: string; normal: boolean }) => {
     const next = !isNormal(k);
     setNormal((s) => ({ ...s, [key(k)]: next }));
-    run(() => setProcKnownNormal(hostId, k.ident, k.usr, next), () => setNormal((s) => ({ ...s, [key(k)]: !next })));
+    run(() => setProcKnownNormal(hostId, k.key, next), () => setNormal((s) => ({ ...s, [key(k)]: !next })));
   };
 
   const seg = (on: boolean) => `min-h-10 rounded-md px-4 py-2 text-sm font-semibold ${on ? 'bg-panel text-fg shadow-sm' : 'text-muted hover:text-fg'}`;
@@ -173,7 +173,7 @@ export function ProcMonitor({ hostId, view, learnDays }: { hostId: string; view:
                       <td className="px-2 py-2 text-right tabular-nums">{pct(k.max)}</td>
                       <td className="px-2 py-2 text-right tabular-nums">{k.rssMb.toLocaleString()} MB</td>
                       <td className="px-2 py-2"><label className="inline-flex min-h-7 items-center gap-1.5"><input type="checkbox" checked={n} disabled={pending} onChange={() => toggle(k)} className="h-4 w-4 accent-[var(--accent)]" /><span>{n ? '平時' : '通知する'}</span></label>
-                        <Link href={`/processes?host=${hostId}&pk=${encodeURIComponent(JSON.stringify([k.ident, k.usr]))}`} className="ml-3 whitespace-nowrap text-xs underline">判断材料</Link></td>
+                        <Link href={`/processes?host=${hostId}&pk=${k.key}`} className="ml-3 whitespace-nowrap text-xs underline">判断材料</Link></td>
                     </tr>
                   );
                 })}

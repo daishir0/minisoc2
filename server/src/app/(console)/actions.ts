@@ -1,5 +1,6 @@
 'use server';
 
+import { procKnownByKey } from '@/lib/procmon';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { randomUUID } from 'node:crypto';
@@ -1104,12 +1105,14 @@ export async function saveProcmonCriteria(hostId: string, c: { cpuOn: boolean; c
   return { ok: true };
 }
 
-export async function setProcKnownNormal(hostId: string, ident: string, usr: string, normal: boolean): Promise<{ ok: boolean; error?: string }> {
-  if (!(await procmonHost(hostId))) return { ok: false, error: 'ホストが見つかりません' };
+// The entry is named by its opaque key, never by the identity itself (see KNOWN_KEY in lib/procmon).
+export async function setProcKnownNormal(hostId: string, key: string, normal: boolean): Promise<{ ok: boolean; error?: string }> {
   const u = await requireUser();
-  const r = await q('UPDATE host_proc_known SET normal=$4, decided_by=$5, decided_at=now() WHERE host_id=$1 AND ident=$2 AND usr=$3 RETURNING 1',
-    [hostId, String(ident), String(usr), !!normal, u.email]);
-  if (!r.length) return { ok: false, error: 'プロセスが見つかりません' };
+  if (!(await procmonHost(hostId))) return { ok: false, error: 'ホストが見つかりません' };
+  const k = await procKnownByKey(hostId, String(key));
+  if (!k) return { ok: false, error: 'プロセスが見つかりません' };
+  const { ident, usr } = k;
+  await q('UPDATE host_proc_known SET normal=$4, decided_by=$5, decided_at=now() WHERE host_id=$1 AND ident=$2 AND usr=$3', [hostId, ident, usr, !!normal, u.email]);
   if (normal) await resolveProcUnknown(hostId, String(ident), String(usr));
   await opsEvent(`平時のプロセスリストを変更：${String(ident).slice(0, 80)} を${normal ? '平時として扱う' : '通知対象にする'}`, hostId);
   revalidatePath('/settings');
@@ -1126,9 +1129,12 @@ async function resolveProcUnknown(hostId: string, ident: string, usr: string): P
 // when / why recorded. When the card showed warning signs the form requires an explicit confirmation.
 export async function decideProcKnown(fd: FormData): Promise<void> {
   const u = await requireUser();
-  const hostId = String(fd.get('host') ?? ''), ident = String(fd.get('ident') ?? ''), usr = String(fd.get('usr') ?? '');
+  const hostId = String(fd.get('host') ?? '');
   const normal = fd.get('normal') === '1';
-  if (!ident || !(await procmonHost(hostId))) return;
+  if (!(await procmonHost(hostId))) return;
+  const k = await procKnownByKey(hostId, String(fd.get('key') ?? ''));
+  if (!k) return;
+  const { ident, usr } = k;
   if (normal && fd.get('risky') === '1' && fd.get('confirm') !== 'on') return;
   const note = String(fd.get('note') ?? '').trim().slice(0, 300) || null;
   const r = await q('UPDATE host_proc_known SET normal=$4, decided_by=$5, decided_at=now(), note=$6 WHERE host_id=$1 AND ident=$2 AND usr=$3 RETURNING 1',
