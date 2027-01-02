@@ -21,7 +21,43 @@ test('procIdent', () => {
   assert.equal(procIdent('/usr/bin/bash', 'bash ./'), 'bash ./');
 });
 
+test('procIdent follows wrappers into the command they run', () => {
+  const S = '/usr/bin/sudo', T = '/usr/bin/timeout';
+  assert.equal(procIdent(S, 'sudo -n grep -cE Listen /etc/x.conf'), '/usr/bin/sudo grep');
+  assert.equal(procIdent(S, 'sudo -u app -H /usr/bin/python3 /srv/job.py --all'), '/usr/bin/sudo python3 /srv/job.py');
+  assert.equal(procIdent(S, 'sudo systemctl restart web'), '/usr/bin/sudo systemctl');
+  assert.equal(procIdent(S, 'sudo LANG=C -- bash ./run.sh'), '/usr/bin/sudo bash run.sh');
+  assert.equal(procIdent(S, 'sudo -i'), '/usr/bin/sudo');
+  assert.equal(procIdent(S, 'sudo bash -c id'), '/usr/bin/sudo bash -c');
+  assert.equal(procIdent(S, 'sudo -n env A=1 timeout 5 curl http://x'), '/usr/bin/sudo env timeout curl');
+  assert.equal(procIdent(T, 'timeout 3300 ./scan.sh logs/a.log'), '/usr/bin/timeout scan.sh');
+  assert.equal(procIdent(T, 'timeout -k 5 30s /usr/bin/dnf updateinfo'), '/usr/bin/timeout /usr/bin/dnf');
+  assert.equal(procIdent(T, 'timeout 590 afk ask host:proj long free text 12'), '/usr/bin/timeout afk');
+  assert.equal(procIdent(null, 'xargs -0 -n 1 shasum -a 256'), 'xargs shasum');
+  assert.equal(procIdent(null, 'xargs -I{} ls -la {}'), 'xargs ls');
+  assert.equal(procIdent(null, 'xargs'), 'xargs');
+  assert.equal(procIdent('/usr/bin/su', 'su - app -c /srv/backup.sh nightly'), '/usr/bin/su /srv/backup.sh');
+  assert.equal(procIdent('/usr/bin/su', 'su - app'), '/usr/bin/su');
+  assert.equal(procIdent('/usr/bin/flock', 'flock -n /run/x.lock /srv/job.sh a'), '/usr/bin/flock /srv/job.sh');
+  assert.equal(procIdent('/usr/bin/nice', 'nice -n 10 node /srv/w.js'), '/usr/bin/nice node /srv/w.js');
+  assert.equal(procIdent('/usr/bin/nohup', 'nohup ./server --port 1'), '/usr/bin/nohup server');
+});
+
 test('identity helpers', () => {
+  assert.equal(identOpaque('/usr/bin/sudo'), true);
+  assert.equal(identOpaque('/usr/bin/sudo bash -c'), true);
+  assert.equal(identOpaque('/usr/bin/sudo env'), true);
+  assert.equal(identOpaque('/usr/bin/sudo grep'), false);
+  assert.equal(identOpaque('xargs'), true);
+  assert.equal(identSimilar('/usr/bin/sudo grep', '/usr/bin/grep'), false);
+  assert.equal(identSimilar('/usr/bin/sudo grep', '/usr/local/bin/sudo grep'), true);
+  assert.equal(identSimilar('/usr/bin/sudo /usr/bin/grep', '/usr/bin/sudo grep'), true);
+  assert.equal(identSimilar('/usr/bin/sudo grep', '/usr/bin/sudo cat'), false);
+  assert.equal(identNeedle('/usr/bin/sudo grep'), 'grep');
+  assert.equal(identNeedle('/usr/bin/timeout bash run.sh'), 'run.sh');
+  assert.equal(identNeedle('/usr/bin/sudo'), '/usr/bin/sudo');
+  assert.deepEqual(procRisks({ ident: '/usr/bin/sudo', usr: 'root', exe: '/usr/bin/sudo' }), ['root', 'opaque']);
+  assert.deepEqual(procRisks({ ident: '/usr/bin/sudo grep', usr: 'root', exe: '/usr/bin/sudo' }), ['root']);
   assert.equal(identOpaque('bash -c'), true);
   assert.equal(identOpaque('python3.12 -e'), true);
   assert.equal(identOpaque('/usr/bin/bash'), true);

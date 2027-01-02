@@ -12,7 +12,7 @@ const RISK_WHY: Record<ProcRisk, string> = {
   tmp: '誰でも書き込める場所から動いています。正規のソフトがここから動くことはまれで、不正なプログラムの典型的な置き場所です。',
   deleted: '動いているのに、元のファイルが消されています。更新直後にも起きますが、痕跡を消す手口でもあります。',
   root: '管理者権限で動いています。問題があった場合の影響が大きいので、起動元をよく確認してください。',
-  opaque: 'この名前は実行内容を区別できません。登録すると、同じ呼び方で動くものは中身が何であっても通知されなくなります。',
+  opaque: 'この名前は実行内容を区別できません（sudo -i や bash -c のように、何を動かしたかが名前に現れない形です）。登録すると、同じ呼び方で動くものは中身が何であっても通知されなくなります。',
 };
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
@@ -131,7 +131,7 @@ export async function ProcJudgeCard({ hostId, ident, usr, fromAlert }: { hostId:
           <form action={decideProcKnown} className="space-y-2.5 text-sm">
             <input type="hidden" name="host" value={hostId} /><input type="hidden" name="key" value={j.key} /><input type="hidden" name="normal" value="1" />
             {risky && <input type="hidden" name="risky" value="1" />}
-            <p><b>登録すると：</b>このホストで {who} が動いても、今後は通知しません。リバースシェルやマイナーなどの固定の検知と、CPU の基準による通知は変わりません。登録は<Link href={settings} className="underline">設定 ▸ プロセス監視</Link>からいつでも取り消せます。</p>
+            <p><b>登録すると：</b>このホストで {who} が動いても、今後は通知しません。引数（読み書きするファイルや接続先など）は区別しません。リバースシェルやマイナーなどの固定の検知と、CPU の基準による通知は変わりません。登録は<Link href={settings} className="underline">設定 ▸ プロセス監視</Link>からいつでも取り消せます。</p>
             {j.decidedAt && <p className="text-xs text-muted">前回の判断：{j.decidedAt} <Masked kind="generic">{j.decidedBy ?? ''}</Masked> が通知対象にしました{j.note ? `（${j.note}）` : ''}。</p>}
             {risky && (
               <label className="flex items-start gap-2 rounded border border-red-300 bg-red-50 px-2.5 py-2 text-red-900 dark:border-red-800 dark:bg-red-950/50 dark:text-red-100">

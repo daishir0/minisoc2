@@ -21,7 +21,7 @@ import { matchHost } from '../src/lib/match';
 import { enrichLicenses } from '../src/lib/licenses';
 import { analyzeWebDay, renderBreakdown, WEB_CLASS_LABEL, RECON_RE } from '../src/lib/webanalyze';
 import { scanProcesses } from '../src/lib/procscan';
-import { learnProc, pruneProcmon, scanProcmon } from '../src/lib/procmon';
+import { learnProc, pruneProcmon, rekeyWrappedProcs, scanProcmon } from '../src/lib/procmon';
 import { scanCrypto } from '../src/lib/cryptoscan';
 import { refreshIocFeeds } from '../src/lib/ioc';
 import { scanOutbound } from '../src/lib/outboundscan';
@@ -860,7 +860,7 @@ async function tick(n: number) {
     ['procScan', async () => { const n = await scanProcesses(); if (n) log(`procScan: ${n} alerts`); }, 3],
     ['procLifecycle', async () => { const n = await procLifecycle(); if (n) log(`procLifecycle: ${n} hosts updated`); }, 2],
     ['rollupProcPeaks', rollupProcPeaks, 15],
-    ['procLearn', async () => { await learnProc(); const n = await scanProcmon(); if (n) log(`procmon: ${n} alerts`); }, 1],
+    ['procLearn', async () => { const rk = await rekeyWrappedProcs(); if (rk) log(`procmon: re-keyed ${rk} wrapped entries`); await learnProc(); const n = await scanProcmon(); if (n) log(`procmon: ${n} alerts`); }, 1],
     ['cryptoScan', async () => { const n = await scanCrypto(); if (n) log(`cryptoScan: ${n} alerts`); }, 60],
     ['iocRefresh', async () => { const n = await refreshIocFeeds(); if (n) log(`iocRefresh: ${n} indicators`); }, 180],
     ['outboundScan', async () => { const n = await scanOutbound(); if (n) log(`outboundScan: ${n} alerts`); }, 15],

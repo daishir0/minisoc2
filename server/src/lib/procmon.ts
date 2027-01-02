@@ -7,7 +7,7 @@
 // Read-only w.r.t. the hosts.
 import { q, q1 } from './db';
 import { raiseAlert } from './alerts';
-import { identNeedle, identSimilar, procIdent, procRisks, suggestThreshold, type ProcMode, type ProcRisk } from './procmonmath';
+import { identNeedle, identSimilar, isBareWrapper, procIdent, procRisks, suggestThreshold, type ProcMode, type ProcRisk } from './procmonmath';
 
 export const LEARN_DAYS = 14;
 
@@ -80,6 +80,50 @@ export async function learnProc(): Promise<number> {
       [hostId, h.at, a.map((x) => x.ident), a.map((x) => x.usr), a.map((x) => x.cpu), a.map((x) => Math.round(x.rss)), newNormal]);
   }
   return byHost.size;
+}
+
+// --- one-time re-keying -----------------------------------------------------------------------------------
+// Identities used to stop at a wrapper's own name ("/usr/bin/sudo" for everything run through sudo); they now
+// continue into the wrapped command ("/usr/bin/sudo grep"). Without this step every wrapped command on a host
+// whose wrapper was already learned as normal would look new and be reported. So, once: rebuild the entries
+// of each old bare-wrapper row from the raw snapshots still kept, letting the new entries inherit its
+// normal / not-normal state, and drop the old row unless the bare form itself was seen or an operator decided it.
+let rekeyed = false;
+export async function rekeyWrappedProcs(): Promise<number> {
+  if (rekeyed) return 0;
+  if (await q1("SELECT 1 FROM settings WHERE key='procmon_rekey_wrapped'")) { rekeyed = true; return 0; }
+  const old = (await q<{ host_id: string; ident: string; usr: string; normal: boolean; decided: boolean }>(
+    "SELECT host_id, ident, usr, normal, decided_at IS NOT NULL AS decided FROM host_proc_known WHERE position(' ' in ident) = 0")).filter((r) => isBareWrapper(r.ident));
+  let made = 0;
+  for (const o of old) {
+    const raw = await q<{ scanned_at: Date; cpu: number; rss_kb: string; exe: string | null; cmd: string }>(
+      `SELECT scanned_at, cpu, rss_kb, exe, cmd FROM host_proc
+       WHERE host_id=$1 AND COALESCE(usr, '') = $2 AND (exe = $3 OR split_part(ltrim(cmd), ' ', 1) = $3)`, [o.host_id, o.usr, o.ident]);
+    const agg = new Map<string, { scans: Set<number>; first: Date; last: Date; sum: number; max: number; rss: number }>();
+    let bareSeen = false;
+    for (const r of raw) {
+      const id = procIdent(r.exe, r.cmd);
+      if (id === o.ident) { bareSeen = true; continue; }
+      const a = agg.get(id) ?? { scans: new Set<number>(), first: r.scanned_at, last: r.scanned_at, sum: 0, max: 0, rss: 0 };
+      const cpu = Number(r.cpu) || 0;
+      a.scans.add(new Date(r.scanned_at).getTime()); a.sum += cpu; a.max = Math.max(a.max, cpu); a.rss = Math.max(a.rss, Number(r.rss_kb) || 0);
+      if (r.scanned_at < a.first) a.first = r.scanned_at;
+      if (r.scanned_at > a.last) a.last = r.scanned_at;
+      agg.set(id, a);
+    }
+    for (const [id, a] of agg) {
+      await q(
+        `INSERT INTO host_proc_known(host_id, ident, usr, first_seen, last_seen, seen_scans, cpu_sum, cpu_max, rss_max_kb, normal)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (host_id, ident, usr) DO UPDATE SET normal = CASE WHEN host_proc_known.decided_at IS NULL THEN EXCLUDED.normal ELSE host_proc_known.normal END`,
+        [o.host_id, id, o.usr, a.first, a.last, a.scans.size, a.sum, a.max, Math.round(a.rss), o.normal]);
+      made++;
+    }
+    if (!bareSeen && !o.decided) await q('DELETE FROM host_proc_known WHERE host_id=$1 AND ident=$2 AND usr=$3', [o.host_id, o.ident, o.usr]);
+  }
+  await q("INSERT INTO settings(key, value) VALUES ('procmon_rekey_wrapped', $1) ON CONFLICT (key) DO NOTHING", [JSON.stringify({ at: new Date().toISOString(), entries: made })]);
+  rekeyed = true;
+  return made;
 }
 
 // --- detection -----------------------------------------------------------------------------------------
