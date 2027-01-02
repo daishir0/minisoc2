@@ -11,6 +11,10 @@ import { textHasTrusted, trustedLabel, type TrustedIp } from '@/lib/ipallow';
 
 interface Line { ts: string | null; received_at: string; source: string; message: string; host: string; _k?: number; _new?: boolean }
 
+const p2 = (n: number) => String(n).padStart(2, '0');
+// Compact local time for the phone layout (the year is dropped; the date filter carries it).
+const shortTime = (d: Date) => `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+
 // Highlight every occurrence of `term` (yellow) within a text node, for click-to-trace.
 function marked(text: string, term: string) {
   if (!term || term.length < 2) return text;
@@ -39,6 +43,12 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
   const [showPrompt, setShowPrompt] = useState(false);
   const [showTrusted, setShowTrusted] = useState(false); // default: hide trusted-IP lines
   const [hl, setHl] = useState(''); // selected text → highlight across raw logs
+  const [pending, setPending] = useState(''); // touch selection waiting for the "highlight" tap
+  const [openMap, setOpenMap] = useState<Record<number, boolean>>({}); // rows opened / closed by hand (phone width)
+  const [clamped, setClamped] = useState<Set<number>>(new Set()); // rows whose message is cut at three lines
+  const [held, setHeld] = useState<Line[]>([]); // live lines held back while the reader has a row open
+  const [narrow, setNarrow] = useState(false); // below the `sm` breakpoint (card layout)
+  const listRef = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState(false); // live-tail (SSE) for the selected host
   const [liveConn, setLiveConn] = useState(false);
   const [liveAt, setLiveAt] = useState<number | null>(null);
@@ -72,7 +82,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
     for (const [k, v] of Object.entries(filter)) if (v) u.set(k, v);
     fetch('/api/logs?' + u.toString())
       .then((r) => r.ok ? r.json() : { lines: [] })
-      .then((d) => { if (id === reqId.current) { setLines(d.lines ?? []); setMeta({ fellBack: !!d.fellBack, latest: d.latest ?? null }); } })
+      .then((d) => { if (id === reqId.current) { setLines(((d.lines ?? []) as Line[]).map((l) => ({ ...l, _k: ++kc.current }))); setOpenMap({}); setHeld([]); setMeta({ fellBack: !!d.fellBack, latest: d.latest ?? null }); } })
       .catch(() => { if (id === reqId.current) { setLines([]); setMeta({ fellBack: false, latest: null }); } })
       .finally(() => { if (id === reqId.current) setLoading(false); });
   }, [filter]);
@@ -111,11 +121,69 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
       if (!incoming.length) return;
       const now = new Date().toISOString();
       const mapped: Line[] = incoming.map((e) => ({ ts: e.t ?? null, received_at: now, source: e.s, message: e.m, host: hostName, _k: ++kc.current, _new: true }));
-      setLines((prev) => [...mapped.reverse(), ...(prev ?? [])].slice(0, 300));
+      mapped.reverse();
+      if (holdRef.current) setHeld((h) => [...mapped, ...h].slice(0, 300));
+      else setLines((prev) => [...mapped, ...(prev ?? [])].slice(0, 300));
     };
     es.onerror = () => setLiveConn(false); // EventSource retries automatically
     return () => es.close();
   }, [live, filter.host, hosts]);
+
+  // While a row is open on a phone (by hand, or because it holds the highlighted text), new live lines would
+  // push what is being read down the screen. Hold them behind a "N new" button and release them once nothing
+  // is open, or when the reader asks.
+  const hold = live && (Object.values(openMap).some(Boolean) || (narrow && !!hl));
+  const holdRef = useRef(false);
+  useEffect(() => { holdRef.current = hold; }, [hold]);
+  const flushHeld = () => { setLines((prev) => [...held, ...(prev ?? [])].slice(0, 300)); setHeld([]); };
+  useEffect(() => { if (!hold && held.length) flushHeld(); });
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)');
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+
+  // A long-press selection on a touch screen fires no mouseup, so offer the highlight through a button once
+  // the selection settles. (Applying it straight away would redraw the text and drop the selection the reader
+  // may still be adjusting or about to copy.)
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const on = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const sel = window.getSelection();
+        const s = sel?.toString().trim() ?? '';
+        const inside = !!sel?.anchorNode && !!listRef.current?.contains(sel.anchorNode);
+        setPending(inside && s.length >= 2 && s.length <= 80 && !s.includes('\n') && window.matchMedia('(pointer: coarse)').matches ? s : '');
+      }, 250);
+    };
+    document.addEventListener('selectionchange', on);
+    return () => { clearTimeout(t); document.removeEventListener('selectionchange', on); };
+  }, []);
+
+  // Which messages are actually cut by the three-line clamp (only those get a toggle). An open row keeps its
+  // earlier answer, since it cannot be measured while open.
+  useEffect(() => {
+    const measure = () => {
+      const root = listRef.current;
+      if (!root) return;
+      const seen: [number, boolean | null][] = [];
+      root.querySelectorAll<HTMLElement>('[data-msg]').forEach((el) => {
+        seen.push([Number(el.dataset.msg), el.dataset.open === '1' ? null : el.scrollHeight > el.clientHeight + 1]);
+      });
+      setClamped((cur) => {
+        const next = new Set<number>();
+        for (const [k, cut] of seen) if (cut ?? cur.has(k)) next.add(k);
+        return next.size !== cur.size || [...next].some((k) => !cur.has(k)) ? next : cur;
+      });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  });
 
   // Live tail needs a specific, agent (push) host; dropping to 全ホスト or a pull host turns it off.
   useEffect(() => { if ((!filter.host || isPull) && live) setLive(false); }, [filter.host, isPull, live]);
@@ -125,6 +193,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
   const hours = filter.hours ?? '24';
   const set = (patch: LogFilter) => applyLogFilter(patch, { scroll: false });
   const hostName = filter.host ? (hosts[filter.host] ?? '') : '';
+  const qLower = (filter.q ?? '').toLowerCase();
 
   return (
     <div>
@@ -215,30 +284,55 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
             <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
               <label className="flex items-center gap-1.5 text-muted"><input type="checkbox" checked={showTrusted} onChange={(e) => setShowTrusted(e.target.checked)} /> 信頼済みIPも表示</label>
               {trustedCount > 0 && <span className="text-muted">{showTrusted ? `うち信頼済み ${trustedCount}行（背景色つき）` : `信頼済みIPの ${trustedCount}行を非表示中`}</span>}
-              {hl && <span className="ml-auto text-muted">選択中：<span className="rounded bg-yellow-300 px-1 text-black">{hl.length > 24 ? hl.slice(0, 24) + '…' : hl}</span> を強調（クリックで解除）<button type="button" onClick={() => setHl('')} className="ml-1 text-accent">解除</button></span>}
+            </div>
+          )}
+          {hl && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+              <span>選択中：<span className="rounded bg-yellow-300 px-1 text-black">{hl.length > 24 ? hl.slice(0, 24) + '…' : hl}</span> を強調</span>
+              <button type="button" onClick={() => setHl('')} className="text-accent">解除</button>
             </div>
           )}
           {shown.length === 0 ? (
             <p className="text-sm text-muted">この条件に該当する生ログはありません。{filter.day ? `（${filter.day} は生ログの保存期間 ${retentionDays}日 を過ぎている可能性があります）` : ''}{trustedCount > 0 && !showTrusted ? '（信頼済みIPは非表示中）' : ''}</p>
           ) : (
-            <div onMouseUp={() => { const s = window.getSelection()?.toString().trim() ?? ''; if (s.length >= 2 && s.length <= 80) setHl(s); }} className={`overflow-x-auto font-mono text-xs ${loading ? 'opacity-50' : ''}`}>
-              <div className="min-w-[640px]">
-                <div className="grid grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b-2 border-line pb-1 text-[11px] font-semibold text-muted">
+            <div ref={listRef} onMouseUp={() => { const s = window.getSelection()?.toString().trim() ?? ''; if (s.length >= 2 && s.length <= 80) setHl(s); }} className={`font-mono text-xs sm:overflow-x-auto ${loading ? 'opacity-50' : ''}`}>
+              {held.length > 0 && (
+                <button type="button" onClick={flushHeld} className="mb-2 w-full rounded-md border border-accent py-1.5 font-sans text-xs font-semibold text-accent">新着 {held.length} 件を表示</button>
+              )}
+              <div className="sm:min-w-[640px]">
+                <div className="hidden grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b-2 border-line pb-1 text-[11px] font-semibold text-muted sm:grid">
                   <span>時刻</span><span>ホスト</span><span>ソース</span><span>メッセージ</span>
                 </div>
                 {shown.map((l, i) => {
                   const trust = trustedIps.length ? trustedLabel(l.message, trustedIps) : null;
+                  const k = l._k ?? -1 - i;
+                  // Below `sm` a long message is cut at three lines. A row that holds the highlighted or searched
+                  // text opens by itself so the match is never hidden; a tap on the toggle overrides that.
+                  const auto = (!!hl && l.message.includes(hl)) || (!!qLower && l.message.toLowerCase().includes(qLower));
+                  const isOpen = openMap[k] ?? auto;
+                  const d = new Date(l.ts ?? l.received_at);
                   return (
-                    <div key={l._k != null ? `l${l._k}` : `h${i}`} className={`grid grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b border-line py-1 ${trust ? 'bg-sky-50 dark:bg-sky-950/40' : ''} ${l._new ? 'rawlog-flash' : ''}`}>
-                      <span className="whitespace-nowrap text-muted">{l.ts ? new Date(l.ts).toLocaleString('ja-JP') : new Date(l.received_at).toLocaleString('ja-JP')}</span>
-                      <span className="truncate text-muted"><Masked kind="host">{l.host}</Masked></span>
-                      <button type="button" onClick={() => set({ source: l.source, cat: '', vhost: '', rule: '' })} className="truncate text-left text-accent" title={l.source}>{l.source}</button>
-                      <span className="min-w-0 break-all">{trust && <span className="mr-1 rounded bg-sky-200 px-1 text-[10px] text-sky-900 dark:bg-sky-900 dark:text-sky-100" title="信頼済みIPを含む行">信頼: {trust}</span>}{hl ? marked(l.message, hl) : <MaskFree>{l.message}</MaskFree>}</span>
+                    <div key={`l${k}`} className={`flex flex-wrap items-baseline gap-x-2 border-b border-line py-1.5 sm:grid sm:grid-cols-[13rem_9rem_12rem_1fr] sm:items-stretch sm:gap-x-3 sm:py-1 ${trust ? 'bg-sky-50 dark:bg-sky-950/40' : ''} ${l._new ? 'rawlog-flash' : ''}`}>
+                      <span className="whitespace-nowrap text-[11px] text-muted sm:text-xs"><span className="sm:hidden">{shortTime(d)}</span><span className="hidden sm:inline">{d.toLocaleString('ja-JP')}</span></span>
+                      <span className={`truncate text-[11px] text-muted sm:block sm:max-w-none sm:text-xs ${filter.host ? 'hidden' : 'max-w-[7rem]'}`}><Masked kind="host">{l.host}</Masked></span>
+                      <button type="button" onClick={() => set({ source: l.source, cat: '', vhost: '', rule: '' })} className="min-w-0 flex-1 truncate text-left text-[11px] text-accent sm:text-xs" title={l.source}>{l.source}</button>
+                      {trust && <span className="rounded bg-sky-200 px-1 text-[10px] text-sky-900 sm:hidden dark:bg-sky-900 dark:text-sky-100">信頼: {trust}</span>}
+                      <span data-msg={k} data-open={isOpen ? '1' : '0'} className={`min-w-0 basis-full break-all ${isOpen ? '' : 'line-clamp-3 sm:line-clamp-none'}`}>{trust && <span className="mr-1 hidden rounded bg-sky-200 px-1 text-[10px] text-sky-900 sm:inline dark:bg-sky-900 dark:text-sky-100" title="信頼済みIPを含む行">信頼: {trust}</span>}{hl ? marked(l.message, hl) : <MaskFree>{l.message}</MaskFree>}</span>
+                      {clamped.has(k) && (
+                        <div className="basis-full sm:hidden">
+                          {isOpen && <div className="break-all pt-1 text-[11px] text-muted">ソース：{l.source}</div>}
+                          <button type="button" aria-expanded={isOpen} onClick={() => setOpenMap((m) => ({ ...m, [k]: !isOpen }))} className="py-1.5 pr-4 font-sans text-xs text-accent">{isOpen ? '閉じる ▴' : '全文 ▾'}</button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
                 {lines.length >= 300 && <p className="mt-2 text-xs text-muted">最新300行を表示（さらに絞り込んでください）。</p>}
               </div>
+              {pending && pending !== hl && (
+                <button type="button" onPointerDown={(e) => e.preventDefault()} onClick={() => { setHl(pending); setPending(''); window.getSelection()?.removeAllRanges(); }}
+                  className="fixed bottom-4 left-1/2 z-40 max-w-[90vw] -translate-x-1/2 truncate rounded-full bg-yellow-300 px-4 py-2 font-sans text-xs font-semibold text-black shadow-lg">「{pending.length > 24 ? pending.slice(0, 24) + '…' : pending}」を強調</button>
+              )}
             </div>
           )}
         </>);
