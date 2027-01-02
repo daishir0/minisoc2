@@ -8,6 +8,21 @@ import { LiveBadge } from '@/components/LiveBadge';
 import { applyLogFilter, readLogFilter, LOG_EVENT, type LogFilter, type LogField } from '@/lib/logfilter';
 import { logViewPrompt } from '@/lib/logprompt';
 import { textHasTrusted, trustedLabel, type TrustedIp } from '@/lib/ipallow';
+import { logTone, type LogTone } from '@/lib/logtone';
+
+// Row tint and the colour of the text that decided it (status code / matched words), per tone.
+const TONE_ROW: Record<LogTone, string> = {
+  err: 'bg-red-100/80 dark:bg-red-950/40',
+  warn: 'bg-amber-100/80 dark:bg-amber-950/40',
+  redir: 'bg-slate-100 dark:bg-slate-800/50',
+  ok: 'bg-green-50 dark:bg-green-950/30',
+};
+const TONE_TEXT: Record<LogTone, string> = {
+  err: 'font-bold text-red-700 dark:text-red-300',
+  warn: 'font-bold text-amber-800 dark:text-amber-300',
+  redir: 'font-bold text-slate-600 dark:text-slate-300',
+  ok: 'font-bold text-green-800 dark:text-green-300',
+};
 
 interface Line { ts: string | null; received_at: string; source: string; message: string; host: string; _k?: number; _new?: boolean }
 
@@ -283,7 +298,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
           {trustedIps.length > 0 && (
             <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
               <label className="flex items-center gap-1.5 text-muted"><input type="checkbox" checked={showTrusted} onChange={(e) => setShowTrusted(e.target.checked)} /> 信頼済みIPも表示</label>
-              {trustedCount > 0 && <span className="text-muted">{showTrusted ? `うち信頼済み ${trustedCount}行（背景色つき）` : `信頼済みIPの ${trustedCount}行を非表示中`}</span>}
+              {trustedCount > 0 && <span className="text-muted">{showTrusted ? `うち信頼済み ${trustedCount}行（左端に水色の線）` : `信頼済みIPの ${trustedCount}行を非表示中`}</span>}
             </div>
           )}
           {hl && (
@@ -300,7 +315,7 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
                 <button type="button" onClick={flushHeld} className="mb-2 w-full rounded-md border border-accent py-1.5 font-sans text-xs font-semibold text-accent">新着 {held.length} 件を表示</button>
               )}
               <div className="sm:min-w-[640px]">
-                <div className="hidden grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b-2 border-line pb-1 text-[11px] font-semibold text-muted sm:grid">
+                <div className="hidden grid-cols-[13rem_9rem_12rem_1fr] gap-x-3 border-b-2 border-line px-2 pb-1 text-[11px] font-semibold text-muted sm:grid">
                   <span>時刻</span><span>ホスト</span><span>ソース</span><span>メッセージ</span>
                 </div>
                 {shown.map((l, i) => {
@@ -311,16 +326,18 @@ export function RawLogs({ hosts, ruleTitles, vhosts, retentionDays, initialHost,
                   const auto = (!!hl && l.message.includes(hl)) || (!!qLower && l.message.toLowerCase().includes(qLower));
                   const isOpen = openMap[k] ?? auto;
                   const d = new Date(l.ts ?? l.received_at);
+                  const tone = logTone(l.message);
+                  const seg = (t: string) => (hl ? marked(t, hl) : <MaskFree>{t}</MaskFree>);
+                  const cut = l.source.lastIndexOf('/') + 1; // directory part muted, file name stressed
                   return (
-                    <div key={`l${k}`} className={`flex flex-wrap items-baseline gap-x-2 border-b border-line py-1.5 sm:grid sm:grid-cols-[13rem_9rem_12rem_1fr] sm:items-stretch sm:gap-x-3 sm:py-1 ${trust ? 'bg-sky-50 dark:bg-sky-950/40' : ''} ${l._new ? 'rawlog-flash' : ''}`}>
+                    <div key={`l${k}`} className={`flex flex-wrap items-baseline gap-x-2 border-b border-line py-1.5 sm:grid sm:grid-cols-[13rem_9rem_12rem_1fr] sm:items-stretch sm:gap-x-3 sm:py-1 px-2 ${tone ? TONE_ROW[tone.tone] : ''} ${trust ? 'shadow-[inset_3px_0_0_#38a3d1]' : ''} ${l._new ? 'rawlog-flash' : ''}`}>
                       <span className="whitespace-nowrap text-[11px] text-muted sm:text-xs"><span className="sm:hidden">{shortTime(d)}</span><span className="hidden sm:inline">{d.toLocaleString('ja-JP')}</span></span>
                       <span className={`truncate text-[11px] text-muted sm:block sm:max-w-none sm:text-xs ${filter.host ? 'hidden' : 'max-w-[7rem]'}`}><Masked kind="host">{l.host}</Masked></span>
-                      <button type="button" onClick={() => set({ source: l.source, cat: '', vhost: '', rule: '' })} className="min-w-0 flex-1 truncate text-left text-[11px] text-accent sm:text-xs" title={l.source}>{l.source}</button>
                       {trust && <span className="rounded bg-sky-200 px-1 text-[10px] text-sky-900 sm:hidden dark:bg-sky-900 dark:text-sky-100">信頼: {trust}</span>}
-                      <span data-msg={k} data-open={isOpen ? '1' : '0'} className={`min-w-0 basis-full break-all ${isOpen ? '' : 'line-clamp-3 sm:line-clamp-none'}`}>{trust && <span className="mr-1 hidden rounded bg-sky-200 px-1 text-[10px] text-sky-900 sm:inline dark:bg-sky-900 dark:text-sky-100" title="信頼済みIPを含む行">信頼: {trust}</span>}{hl ? marked(l.message, hl) : <MaskFree>{l.message}</MaskFree>}</span>
+                      <button type="button" onClick={() => set({ source: l.source, cat: '', vhost: '', rule: '' })} className="min-w-0 basis-full break-all text-left text-[11px] text-accent sm:basis-auto sm:self-start sm:text-xs" title={l.source}><span className="text-muted">{l.source.slice(0, cut)}</span><span className="font-semibold">{l.source.slice(cut)}</span></button>
+                      <span data-msg={k} data-open={isOpen ? '1' : '0'} className={`min-w-0 basis-full break-all ${isOpen ? '' : 'line-clamp-3 sm:line-clamp-none'}`}>{trust && <span className="mr-1 hidden rounded bg-sky-200 px-1 text-[10px] text-sky-900 sm:inline dark:bg-sky-900 dark:text-sky-100" title="信頼済みIPを含む行">信頼: {trust}</span>}{tone ? <>{seg(l.message.slice(0, tone.at))}<span className={TONE_TEXT[tone.tone]}>{l.message.slice(tone.at, tone.at + tone.len)}</span>{seg(l.message.slice(tone.at + tone.len))}</> : seg(l.message)}</span>
                       {clamped.has(k) && (
                         <div className="basis-full sm:hidden">
-                          {isOpen && <div className="break-all pt-1 text-[11px] text-muted">ソース：{l.source}</div>}
                           <button type="button" aria-expanded={isOpen} onClick={() => setOpenMap((m) => ({ ...m, [k]: !isOpen }))} className="py-1.5 pr-4 font-sans text-xs text-accent">{isOpen ? '閉じる ▴' : '全文 ▾'}</button>
                         </div>
                       )}
